@@ -274,7 +274,43 @@ def display_overview(result: Dict[str, Any]):
     # Mechanistic Summary
     st.subheader("Mechanistic Summary")
     summary = result.get("mechanistic_summary", "No summary available.")
-    st.markdown(summary)
+    
+    # Format the summary for better readability
+    formatted_summary = format_mechanistic_summary(summary)
+    st.markdown(formatted_summary)
+
+
+def format_mechanistic_summary(summary: str) -> str:
+    """Format mechanistic summary for better readability with proper lists and paragraphs."""
+    if not summary:
+        return "No summary available."
+    
+    # Split into lines and process
+    lines = summary.split('\n')
+    formatted_lines = []
+    
+    for line in lines:
+        line = line.strip()
+        if not line:
+            formatted_lines.append("")
+            continue
+        
+        # Handle bullet points (• or -)
+        if line.startswith('•') or line.startswith('-'):
+            # Clean up bullet points
+            content = line.lstrip('•-').strip()
+            formatted_lines.append(f"- {content}")
+        # Handle section headers (bold text with **)
+        elif line.startswith('**') and line.endswith('**'):
+            formatted_lines.append(f"\n### {line.strip('*')}\n")
+        elif line.startswith('**') and ':**' in line:
+            # Section header with colon
+            formatted_lines.append(f"\n**{line}**\n")
+        else:
+            # Regular paragraph
+            formatted_lines.append(line)
+    
+    return '\n'.join(formatted_lines)
 
 
 def display_targets(result: Dict[str, Any]):
@@ -384,19 +420,35 @@ def display_targets(result: Dict[str, Any]):
     st.subheader("🧬 Protein Information")
     
     if proteins:
-        for protein in proteins:
-            with st.expander(protein.get("protein_name", "Unknown Protein")[:50] + "..."):
-                st.markdown(f"**UniProt ID:** [{protein.get('uniprot_id', 'N/A')}](https://www.uniprot.org/uniprotkb/{protein.get('uniprot_id', '')})")
-                st.markdown(f"**Gene:** {protein.get('gene_name', 'N/A')}")
+        # Remove duplicates based on uniprot_id
+        seen_ids = set()
+        unique_proteins = []
+        for p in proteins:
+            uid = p.get("uniprot_id", "")
+            if uid and uid not in seen_ids:
+                seen_ids.add(uid)
+                unique_proteins.append(p)
+        
+        for protein in unique_proteins:
+            protein_name = protein.get("protein_name", "Unknown Protein")
+            with st.expander(f"**{protein_name}**"):
+                col1, col2 = st.columns([1, 2])
                 
-                function = protein.get("function")
-                if function:
-                    st.markdown("**Function:**")
-                    st.markdown(f"_{function[:300]}{'...' if len(function) > 300 else ''}_")
+                with col1:
+                    uniprot_id = protein.get('uniprot_id', 'N/A')
+                    st.markdown(f"**UniProt ID:** [{uniprot_id}](https://www.uniprot.org/uniprotkb/{uniprot_id})")
+                    st.markdown(f"**Gene:** {protein.get('gene_name', 'N/A')}")
+                    
+                    location = protein.get("subcellular_location")
+                    if location:
+                        st.markdown(f"**Location:** {location}")
                 
-                location = protein.get("subcellular_location")
-                if location:
-                    st.markdown(f"**Location:** {location}")
+                with col2:
+                    function = protein.get("function")
+                    if function:
+                        st.markdown("**Function:**")
+                        # Show full function text in a scrollable container
+                        st.markdown(f"<div style='max-height: 200px; overflow-y: auto; padding: 10px; background-color: #f0f2f6; border-radius: 5px; font-size: 0.9em;'>{function}</div>", unsafe_allow_html=True)
                 
                 disease = protein.get("involvement_in_disease")
                 if disease:
@@ -406,37 +458,57 @@ def display_targets(result: Dict[str, Any]):
 
 
 def display_pathways(result: Dict[str, Any]):
-    """Display pathways tab content."""
+    """Display pathways tab content with full text visibility."""
     st.subheader("🔗 Biological Pathways")
     
     pathways = result.get("pathways", [])
     
     if pathways:
-        # Create DataFrame for display
-        pathway_data = []
-        for p in pathways:
-            pathway_data.append({
-                "Pathway Name": p.get("pathway_name", "Unknown"),
-                "ID": p.get("pathway_id", "N/A"),
-                "Source": p.get("source", "N/A"),
-                "Description": p.get("description", "")[:100] + "..." if p.get("description") and len(p.get("description", "")) > 100 else p.get("description", "N/A")
-            })
+        # Summary metrics
+        col1, col2 = st.columns(2)
+        with col1:
+            st.metric("Total Pathways", len(pathways))
+        with col2:
+            sources = set(p.get("source", "Unknown") for p in pathways)
+            st.metric("Data Sources", ", ".join(sources))
         
-        df = pd.DataFrame(pathway_data)
-        st.dataframe(df)
+        st.markdown("---")
         
-        # Detailed view
-        st.markdown("### Pathway Details")
-        for pathway in pathways:
-            with st.expander(pathway.get("pathway_name", "Unknown")):
-                st.markdown(f"**ID:** {pathway.get('pathway_id', 'N/A')}")
-                st.markdown(f"**Source:** {pathway.get('source', 'N/A')}")
+        # Display pathways as expandable cards instead of truncated table
+        for i, pathway in enumerate(pathways):
+            pathway_name = pathway.get("pathway_name", "Unknown Pathway")
+            pathway_id = pathway.get("pathway_id", "N/A")
+            source = pathway.get("source", "N/A")
+            description = pathway.get("description", "")
+            url = pathway.get("url", "")
+            
+            with st.expander(f"**{pathway_name}** ({pathway_id})", expanded=(i < 3)):
+                col1, col2 = st.columns([1, 3])
                 
-                if pathway.get("description"):
-                    st.markdown(f"**Description:** {pathway['description']}")
+                with col1:
+                    st.markdown(f"**ID:** `{pathway_id}`")
+                    st.markdown(f"**Source:** {source}")
+                    if url:
+                        st.markdown(f"[🔗 View in {source}]({url})")
                 
-                if pathway.get("url"):
-                    st.markdown(f"[View in KEGG]({pathway['url']})")
+                with col2:
+                    if description:
+                        st.markdown("**Description:**")
+                        st.markdown(f"<div style='padding: 10px; background-color: #f8f9fa; border-radius: 5px; border-left: 3px solid #4CAF50;'>{description}</div>", unsafe_allow_html=True)
+                    else:
+                        st.markdown("_No description available_")
+        
+        # Also provide a simple table view option
+        with st.expander("📊 View as Table"):
+            pathway_data = []
+            for p in pathways:
+                pathway_data.append({
+                    "Pathway Name": p.get("pathway_name", "Unknown"),
+                    "ID": p.get("pathway_id", "N/A"),
+                    "Source": p.get("source", "N/A"),
+                })
+            df = pd.DataFrame(pathway_data)
+            st.dataframe(df, hide_index=True)
     else:
         st.info("No pathway information available.")
 

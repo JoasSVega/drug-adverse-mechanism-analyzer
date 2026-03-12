@@ -226,64 +226,60 @@ class MechanisticSummaryGenerator:
         proteins: List[Dict]
     ) -> str:
         """Generate target mechanism explanations."""
-        lines = ["**Molecular Targets and Mechanisms:**"]
+        lines = ["**Molecular Targets and Mechanisms:**\n"]
         
         # Create protein lookup
         protein_lookup = {
             p.get("uniprot_id"): p for p in proteins
         }
         
-        for target in targets[:5]:  # Limit to top 5 targets
+        # Separate known and predicted targets
+        known_targets = [t for t in targets if t.get("source", "known") == "known"]
+        predicted_targets = [t for t in targets if t.get("source") == "predicted"]
+        
+        for target in known_targets[:5]:  # Limit to top 5 known targets
             target_name = target.get("target_name", "Unknown target")
             action_type = target.get("action_type", "")
-            mechanism = target.get("mechanism_of_action", "")
             
             action_verb = self.TARGET_FUNCTION_TEMPLATES.get(
                 action_type.upper() if action_type else "", "affects"
             )
             
-            # Get protein function if available
-            uniprot_ids = target.get("uniprot_ids", [])
-            protein_function = ""
-            for uid in uniprot_ids:
-                if uid in protein_lookup:
-                    protein_function = protein_lookup[uid].get("function", "")
-                    break
-            
-            line = f"• {drug_name.title()} {action_verb} **{target_name}**"
-            
-            if mechanism:
-                line += f" ({mechanism})"
-            
-            if protein_function:
-                # Truncate long function descriptions
-                func_summary = protein_function[:200]
-                if len(protein_function) > 200:
-                    func_summary += "..."
-                line += f". This protein {func_summary.lower()}"
-            
-            lines.append(line)
+            lines.append(f"- {drug_name.title()} {action_verb} **{target_name}**")
+        
+        # Add predicted targets summary
+        if predicted_targets:
+            lines.append(f"\n**Predicted Additional Targets:**\n")
+            for target in predicted_targets[:5]:
+                target_name = target.get("target_name", "Unknown")
+                common_name = target.get("common_name", "")
+                prob = target.get("prediction_probability", 0)
+                
+                name_str = f"{target_name}"
+                if common_name:
+                    name_str += f" ({common_name})"
+                
+                lines.append(f"- {name_str} - Probability: {prob:.1%}")
         
         return "\n".join(lines)
     
     def _explain_pathways(self, pathways: List[Dict]) -> str:
         """Generate pathway explanation section."""
-        lines = ["**Affected Biological Pathways:**"]
+        lines = ["**Affected Biological Pathways:**\n"]
         
         for pathway in pathways[:5]:  # Limit to top 5 pathways
             pathway_name = pathway.get("pathway_name", "Unknown pathway")
             description = pathway.get("description", "")
             source = pathway.get("source", "")
             
-            line = f"• **{pathway_name}** ({source})"
+            lines.append(f"- **{pathway_name}** ({source})")
             
             if description:
-                desc_summary = description[:150]
-                if len(description) > 150:
+                desc_summary = description[:200]
+                if len(description) > 200:
                     desc_summary += "..."
-                line += f": {desc_summary}"
-            
-            lines.append(line)
+                lines.append(f"  > {desc_summary}")
+                lines.append("")  # Empty line for spacing
         
         return "\n".join(lines)
     
@@ -317,6 +313,7 @@ class MechanisticSummaryGenerator:
             event_name = event.get("adverse_event", "")
             event_lower = event_name.lower()
             frequency = event.get("frequency", "")
+            severity = event.get("severity", "")
             
             # Find matching pathway associations
             explanations = []
@@ -331,29 +328,25 @@ class MechanisticSummaryGenerator:
                             )
                             break
             
+            freq_str = f" ({frequency})" if frequency else ""
+            sev_str = f" [{severity}]" if severity else ""
+            
             if explanations:
-                freq_str = f" ({frequency})" if frequency else ""
                 explanation = "; ".join(set(explanations[:2]))
                 lines.append(
-                    f"• **{event_name}**{freq_str}: Likely {explanation}"
+                    f"- **{event_name}**{freq_str}{sev_str}: Likely {explanation}"
+                )
+                explained_events.append(event_name)
+            else:
+                # Still list the event even without explanation
+                lines.append(
+                    f"- **{event_name}**{freq_str}{sev_str}: Mechanism requires further investigation"
                 )
                 explained_events.append(event_name)
         
-        # Add unexplained high-frequency events
-        for event in adverse_events[:5]:
-            event_name = event.get("adverse_event", "")
-            if event_name not in explained_events:
-                frequency = event.get("frequency", "")
-                if frequency in ["Very Common", "Common"]:
-                    freq_str = f" ({frequency})" if frequency else ""
-                    lines.append(
-                        f"• **{event_name}**{freq_str}: "
-                        f"Mechanism requires further investigation"
-                    )
-        
         if len(lines) == 1:
             lines.append(
-                "• No direct mechanistic links could be established "
+                "No direct mechanistic links could be established "
                 "between the identified pathways and reported adverse events. "
                 "Further research may be needed."
             )
@@ -374,14 +367,20 @@ class MechanisticSummaryGenerator:
         if not severe_events:
             return None
         
-        lines = ["**Clinical Considerations:**"]
+        lines = ["**Clinical Considerations:**\n"]
         
         severe_names = [e.get("adverse_event", "") for e in severe_events[:5]]
         
         lines.append(
             f"Based on the analysis, healthcare providers should monitor for "
-            f"potential serious adverse events including: {', '.join(severe_names)}. "
-            f"Patient-specific risk factors should be considered when prescribing."
+            f"potential serious adverse events including:\n"
+        )
+        
+        for name in severe_names:
+            lines.append(f"- {name}")
+        
+        lines.append(
+            f"\nPatient-specific risk factors should be considered when prescribing."
         )
         
         return "\n".join(lines)
