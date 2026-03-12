@@ -75,6 +75,7 @@ def main():
         - [KEGG](https://www.kegg.jp/)
         - [OpenFDA](https://open.fda.gov/)
         - [SwissTargetPrediction](http://www.swisstargetprediction.ch/)
+        - [PubMed](https://pubmed.ncbi.nlm.nih.gov/)
         """)
         
         st.header("New Features ✨")
@@ -82,6 +83,7 @@ def main():
         - **Target Prediction**: AI-powered prediction of potential drug targets
         - **Network Visualization**: Interactive pharmacological network
         - **Safety Reports**: Downloadable PDF/Markdown reports
+        - **📚 Scientific Literature**: PubMed article retrieval
         """)
     
     # Main content
@@ -193,11 +195,12 @@ def display_results(result: Dict[str, Any]):
                 st.warning(error)
     
     # Tabs for different sections
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
         "📊 Overview",
         "🎯 Targets",
         "🔗 Pathways",
         "⚠️ Adverse Events",
+        "📚 Literature",
         "🌐 Network",
         "📄 Report"
     ])
@@ -215,9 +218,12 @@ def display_results(result: Dict[str, Any]):
         display_adverse_events(result)
     
     with tab5:
-        display_network(result)
+        display_literature(result)
     
     with tab6:
+        display_network(result)
+    
+    with tab7:
         display_report_section(result)
 
 
@@ -573,6 +579,129 @@ def display_adverse_events(result: Dict[str, Any]):
             st.info("No events match the selected filters.")
     else:
         st.info("No adverse event data available.")
+
+
+def display_literature(result: Dict[str, Any]):
+    """Display scientific literature from PubMed."""
+    st.subheader("📚 Scientific Evidence from Literature")
+    st.markdown("""
+    Relevant scientific publications from PubMed supporting the mechanistic analysis.
+    Articles are retrieved based on:
+    - Drug and adverse effects
+    - Drug and molecular targets
+    - Drug and biological pathways
+    """)
+    
+    articles = result.get("scientific_literature", [])
+    
+    if articles:
+        st.success(f"Found **{len(articles)}** relevant scientific article(s)")
+        
+        # Group by relevance category
+        categories = {}
+        for article in articles:
+            relevance = article.get("relevance", "general")
+            if relevance not in categories:
+                categories[relevance] = []
+            categories[relevance].append(article)
+        
+        # Display articles by category
+        for category, cat_articles in categories.items():
+            # Format category name
+            cat_display = category.replace("_", " ").replace(":", " - ").title()
+            
+            with st.expander(f"📖 {cat_display} ({len(cat_articles)} articles)", expanded=True):
+                for i, article in enumerate(cat_articles, 1):
+                    # Article card
+                    st.markdown(f"""
+                    <div style="
+                        padding: 15px; 
+                        margin: 10px 0; 
+                        background-color: #f8f9fa; 
+                        border-radius: 8px; 
+                        border-left: 4px solid #007bff;
+                    ">
+                        <h4 style="margin: 0 0 10px 0; color: #333;">
+                            {article.get('title', 'No title')}
+                        </h4>
+                    """, unsafe_allow_html=True)
+                    
+                    # Authors
+                    authors = article.get("authors", [])
+                    if authors:
+                        author_str = ", ".join(authors[:3])
+                        if len(authors) > 3:
+                            author_str += " et al."
+                        st.markdown(f"**Authors:** {author_str}")
+                    
+                    # Journal and year
+                    journal = article.get("journal", "Unknown Journal")
+                    year = article.get("publication_year", "N/A")
+                    st.markdown(f"**Journal:** *{journal}* ({year})")
+                    
+                    # PubMed link
+                    pmid = article.get("pmid", "")
+                    url = article.get("url", f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/")
+                    st.markdown(f"**PubMed ID:** [{pmid}]({url})")
+                    
+                    # Abstract preview
+                    abstract = article.get("abstract", "")
+                    if abstract:
+                        # Truncate if too long
+                        if len(abstract) > 500:
+                            abstract_preview = abstract[:500] + "..."
+                        else:
+                            abstract_preview = abstract
+                        
+                        with st.container():
+                            st.markdown("**Abstract:**")
+                            st.markdown(f"""
+                            <div style="
+                                padding: 10px; 
+                                background-color: #ffffff; 
+                                border-radius: 5px; 
+                                font-size: 0.9em;
+                                color: #555;
+                                max-height: 150px;
+                                overflow-y: auto;
+                            ">
+                                {abstract_preview}
+                            </div>
+                            """, unsafe_allow_html=True)
+                    
+                    st.markdown("</div>", unsafe_allow_html=True)
+                    st.markdown("---")
+        
+        # Quick reference table
+        with st.expander("📊 View as Table"):
+            table_data = []
+            for article in articles:
+                authors = article.get("authors", [])
+                author_str = authors[0] + " et al." if len(authors) > 1 else (authors[0] if authors else "Unknown")
+                table_data.append({
+                    "Title": article.get("title", "No title")[:80] + "..." if len(article.get("title", "")) > 80 else article.get("title", "No title"),
+                    "Authors": author_str,
+                    "Journal": article.get("journal", "Unknown"),
+                    "Year": article.get("publication_year", "N/A"),
+                    "PMID": article.get("pmid", "N/A")
+                })
+            
+            df = pd.DataFrame(table_data)
+            st.dataframe(df, hide_index=True, use_container_width=True)
+    else:
+        st.info("No scientific literature found for this drug.")
+        st.markdown("""
+        **Tips:**
+        - Try a more common drug name
+        - Check the drug spelling
+        - Some newer drugs may have limited literature
+        """)
+        
+        # Option to search manually
+        drug_name = result.get("drug", "")
+        if drug_name:
+            pubmed_search_url = f"https://pubmed.ncbi.nlm.nih.gov/?term={drug_name}+adverse+effects"
+            st.markdown(f"[🔍 Search PubMed directly for '{drug_name}']({pubmed_search_url})")
 
 
 def display_network(result: Dict[str, Any]):

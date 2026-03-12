@@ -6,6 +6,7 @@ Defines the REST API endpoints for the drug adverse mechanism analyzer.
 
 import logging
 from typing import Optional
+from datetime import datetime
 import base64
 
 from fastapi import APIRouter, HTTPException, BackgroundTasks
@@ -14,15 +15,20 @@ from fastapi.responses import Response
 from ..models.schemas import (
     DrugAnalysisRequest, DrugAnalysisResponse,
     ReportRequest, ReportResponse,
-    NetworkResponse, NetworkNode, NetworkEdge
+    NetworkResponse, NetworkNode, NetworkEdge,
+    LiteratureRequest, LiteratureResponse, ScientificArticle
 )
 from ..pipeline.drug_analyzer import DrugAnalyzer
 from ..network.network_builder import PharmacologicalNetworkBuilder
 from ..report.report_generator import SafetyReportGenerator
+from ..services.pubmed_service import PubMedService
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# Global instances (will be initialized on first request)
+_pubmed_service: Optional[PubMedService] = None
 
 # Global instances (will be initialized on first request)
 _analyzer: Optional[DrugAnalyzer] = None
@@ -52,6 +58,14 @@ def get_report_generator() -> SafetyReportGenerator:
     if _report_generator is None:
         _report_generator = SafetyReportGenerator()
     return _report_generator
+
+
+def get_pubmed_service() -> PubMedService:
+    """Get or create the PubMedService instance."""
+    global _pubmed_service
+    if _pubmed_service is None:
+        _pubmed_service = PubMedService()
+    return _pubmed_service
 
 
 @router.post(
@@ -388,3 +402,128 @@ async def download_report(drug_name: str, format: str = "pdf"):
     except Exception as e:
         logger.error(f"Failed to download report: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============================================================================
+# Literature Search Endpoints
+# ============================================================================
+
+@router.post(
+    "/literature",
+    response_model=LiteratureResponse,
+    summary="Search biomedical literature from PubMed",
+    description="""
+    Retrieves scientific publications related to a drug from PubMed.
+    
+    Searches for articles about:
+    - Drug adverse effects
+    - Drug mechanism of action
+    - Drug-target interactions
+    - Drug-pathway relationships
+    
+    Returns relevant articles with titles, abstracts, and PubMed links.
+    """,
+    tags=["Literature"]
+)
+async def search_literature(request: LiteratureRequest) -> LiteratureResponse:
+    """
+    Search PubMed for scientific literature about a drug.
+    
+    Args:
+        request: LiteratureRequest containing drug name and options
+        
+    Returns:
+        LiteratureResponse with scientific articles
+    """
+    drug_name = request.drug_name.strip()
+    
+    if not drug_name:
+        raise HTTPException(status_code=400, detail="Drug name cannot be empty")
+    
+    logger.info(f"Searching literature for: {drug_name}")
+    
+    try:
+        pubmed = get_pubmed_service()
+        
+        # Get optional targets and pathways if a full analysis is requested
+        targets = None
+        pathways = None
+        
+        if request.include_targets or request.include_pathways:
+            try:
+                analyzer = get_analyzer()
+                # Quick analysis to get targets/pathways
+                result = await analyzer.analyze(drug_name)
+                
+                if request.include_targets:
+                    targets = [t.target_name for t in result.targets if t.target_name][:5]
+                
+                if request.include_pathways:
+                    pathways = [p.pathway_name for p in result.pathways if p.pathway_name][:3]
+                    
+            except Exception as e:
+                logger.warning(f"Could not get targets/pathways for literature search: {e}")
+        
+        # Search literature
+        lit_result = await pubmed.get_drug_literature(
+            drug_name=drug_name,
+            targets=targets,
+            pathways=pathways,
+            max_articles=request.max_articles
+        )
+        
+        # Convert to response model
+        articles = []
+        for article_data in lit_result.get("articles", []):
+            try:
+                article = ScientificArticle(
+                    pmid=article_data.get("pmid", ""),
+                    title=article_data.get("title", "No title"),
+                    authors=article_data.get("authors", []),
+                    journal=article_data.get("journal"),
+                    publication_year=article_data.get("publication_year"),
+                    abstract=article_data.get("abstract"),
+                    url=article_data.get("url", f"https://pubmed.ncbi.nlm.nih.gov/{article_data.get('pmid', '')}/"),
+                    relevance=article_data.get("relevance")
+                )
+                articles.append(article)
+            except Exception as e:
+                logger.warning(f"Failed to parse article: {e}")
+                continue
+        
+        logger.info(f"Found {len(articles)} articles for {drug_name}")
+        
+        return LiteratureResponse(
+            drug_name=drug_name,
+            total_articles=len(articles),
+            articles=articles,
+            search_timestamp=datetime.now().isoformat()
+        )
+        
+    except Exception as e:
+        logger.error(f"Literature search failed for {drug_name}: {e}")
+        raise HTTPException(status_code=500, detail=f"Literature search failed: {str(e)}")
+
+
+@router.get(
+    "/literature/{drug_name}",
+    response_model=LiteratureResponse,
+    summary="Get literature for a drug (GET method)",
+    description="Simple GET endpoint to retrieve literature for a drug.",
+    tags=["Literature"]
+)
+async def get_literature(drug_name: str, max_articles: int = 10) -> LiteratureResponse:
+    """
+    Get scientific literature for a drug using GET method.
+    
+    Args:
+        drug_name: Name of the drug
+        max_articles: Maximum number of articles to return
+    """
+    request = LiteratureRequest(
+        drug_name=drug_name,
+        include_targets=True,
+        include_pathways=True,
+        max_articles=max_articles
+    )
+    return await search_literature(request)

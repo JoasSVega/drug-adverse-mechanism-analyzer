@@ -15,12 +15,14 @@ from ..services.uniprot_service import UniProtService
 from ..services.kegg_service import KEGGService
 from ..services.sider_service import SIDERService
 from ..services.target_prediction_service import TargetPredictionService
+from ..services.pubmed_service import PubMedService
 from ..models.schemas import (
     DrugAnalysisResponse,
     TargetInfo,
     ProteinInfo,
     PathwayInfo,
-    AdverseEventInfo
+    AdverseEventInfo,
+    ScientificArticle
 )
 from .summary_generator import MechanisticSummaryGenerator
 
@@ -38,18 +40,20 @@ class DrugAnalyzer:
     4. Query UniProt for protein functional data
     5. Query KEGG for biological pathways
     6. Query SIDER/OpenFDA for adverse events
-    7. Generate mechanistic summary
+    7. Query PubMed for scientific literature
+    8. Generate mechanistic summary
     
     All database queries run concurrently where possible to minimize
     total analysis time.
     """
     
-    def __init__(self, enable_target_prediction: bool = True):
+    def __init__(self, enable_target_prediction: bool = True, enable_pubmed: bool = True):
         """
         Initialize service clients.
         
         Args:
             enable_target_prediction: Whether to enable target prediction (default True)
+            enable_pubmed: Whether to enable PubMed literature retrieval (default True)
         """
         self.pubchem = PubChemService()
         self.chembl = ChEMBLService()
@@ -57,13 +61,15 @@ class DrugAnalyzer:
         self.kegg = KEGGService()
         self.sider = SIDERService()
         self.target_predictor = TargetPredictionService()
+        self.pubmed = PubMedService()
         self.summary_generator = MechanisticSummaryGenerator()
         
         self.enable_target_prediction = enable_target_prediction
+        self.enable_pubmed = enable_pubmed
         
         self._services = [
             self.pubchem, self.chembl, self.uniprot,
-            self.kegg, self.sider, self.target_predictor
+            self.kegg, self.sider, self.target_predictor, self.pubmed
         ]
     
     async def close(self):
@@ -351,6 +357,48 @@ class DrugAnalyzer:
             adverse_events=[e.model_dump() for e in adverse_events]
         )
         
+        # Step 7: Retrieve PubMed scientific literature
+        scientific_literature = []
+        if self.enable_pubmed:
+            try:
+                # Prepare target and pathway names for literature search
+                target_names = [t.target_name for t in targets if t.target_name][:5]
+                pathway_names = [p.pathway_name for p in pathways if p.pathway_name][:3]
+                
+                pubmed_result = await self._safe_call(
+                    self.pubmed.get_drug_literature,
+                    drug_name=drug_name,
+                    targets=target_names,
+                    pathways=pathway_names,
+                    max_articles=10
+                )
+                
+                if pubmed_result and pubmed_result.get("found"):
+                    for article_data in pubmed_result.get("articles", []):
+                        try:
+                            article = ScientificArticle(
+                                pmid=article_data.get("pmid", ""),
+                                title=article_data.get("title", "No title"),
+                                authors=article_data.get("authors", []),
+                                journal=article_data.get("journal"),
+                                publication_year=article_data.get("publication_year"),
+                                abstract=article_data.get("abstract"),
+                                url=article_data.get("url", f"https://pubmed.ncbi.nlm.nih.gov/{article_data.get('pmid', '')}/"),
+                                relevance=article_data.get("relevance")
+                            )
+                            scientific_literature.append(article)
+                        except Exception as e:
+                            logger.warning(f"Failed to create ScientificArticle: {e}")
+                            continue
+                    
+                    logger.info(f"Retrieved {len(scientific_literature)} scientific articles for {drug_name}")
+                else:
+                    errors.append("PubMed: No literature found (non-critical)")
+                    
+            except Exception as e:
+                logger.error(f"PubMed retrieval failed: {e}")
+                errors.append("PubMed: Service error (non-critical)")
+        
         # Determine analysis status
         if not targets and not adverse_events:
             analysis_status = "limited_data"
@@ -362,7 +410,8 @@ class DrugAnalyzer:
         logger.info(
             f"Analysis complete for {drug_name}: "
             f"{len(targets)} targets, {len(proteins)} proteins, "
-            f"{len(pathways)} pathways, {len(adverse_events)} adverse events"
+            f"{len(pathways)} pathways, {len(adverse_events)} adverse events, "
+            f"{len(scientific_literature)} articles"
         )
         
         return DrugAnalysisResponse(
@@ -376,6 +425,7 @@ class DrugAnalyzer:
             proteins=proteins,
             pathways=pathways,
             adverse_events=adverse_events,
+            scientific_literature=scientific_literature,
             mechanistic_summary=mechanistic_summary,
             analysis_status=analysis_status,
             errors=errors

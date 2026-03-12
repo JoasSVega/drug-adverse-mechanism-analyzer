@@ -104,6 +104,7 @@ class DrugAnalysisResponse(BaseModel):
     proteins: List[ProteinInfo] = Field(default_factory=list, description="List of protein information")
     pathways: List[PathwayInfo] = Field(default_factory=list, description="List of biological pathways")
     adverse_events: List[AdverseEventInfo] = Field(default_factory=list, description="List of adverse events")
+    scientific_literature: List["ScientificArticle"] = Field(default_factory=list, description="Scientific articles from PubMed")
     mechanistic_summary: str = Field(default="", description="AI-generated mechanistic explanation")
     analysis_status: str = Field(default="complete", description="Status of the analysis")
     errors: List[str] = Field(default_factory=list, description="Any errors encountered during analysis")
@@ -213,3 +214,41 @@ class NetworkResponse(BaseModel):
     edges: List[NetworkEdge] = Field(default_factory=list, description="Network edges")
     html_visualization: Optional[str] = Field(default=None, description="HTML content for PyVis visualization")
     stats: dict = Field(default_factory=dict, description="Network statistics")
+
+
+# ============================================================================
+# Scientific Literature Models
+# ============================================================================
+
+class ScientificArticle(BaseModel):
+    """A scientific article from PubMed."""
+    pmid: str = Field(..., description="PubMed ID")
+    title: str = Field(..., description="Article title")
+    authors: List[str] = Field(default_factory=list, description="List of authors")
+    journal: Optional[str] = Field(default=None, description="Journal name")
+    publication_year: Optional[str] = Field(default=None, description="Year of publication")
+    abstract: Optional[str] = Field(default=None, description="Article abstract")
+    url: str = Field(..., description="Link to PubMed article")
+    relevance: Optional[str] = Field(default=None, description="Relevance category (e.g., adverse_effects, mechanism, target:X)")
+
+
+class LiteratureRequest(BaseModel):
+    """Request model for literature search endpoint."""
+    drug_name: str = Field(
+        ...,
+        description="Name of the drug to search literature for",
+        min_length=1,
+        max_length=200,
+        examples=["aspirin", "ibuprofen"]
+    )
+    include_targets: bool = Field(default=True, description="Include target-related articles")
+    include_pathways: bool = Field(default=True, description="Include pathway-related articles")
+    max_articles: int = Field(default=10, ge=1, le=50, description="Maximum number of articles to return")
+
+
+class LiteratureResponse(BaseModel):
+    """Response model for literature search."""
+    drug_name: str = Field(..., description="Drug name searched")
+    total_articles: int = Field(default=0, description="Total number of articles found")
+    articles: List[ScientificArticle] = Field(default_factory=list, description="List of scientific articles")
+    search_timestamp: str = Field(..., description="Timestamp of the search")

@@ -26,7 +26,8 @@ class SafetyReportGenerator:
     5. Biological Pathways
     6. Associated Adverse Events
     7. Mechanistic Explanation
-    8. Data Sources & References
+    8. Scientific Evidence from Literature
+    9. Data Sources & References
     """
     
     def __init__(self):
@@ -214,8 +215,48 @@ class SafetyReportGenerator:
             md.append("*No mechanistic explanation available.*\n")
         md.append("\n")
         
-        # Section 8: Data Sources
-        md.append("## 8. Data Sources & References\n")
+        # Section 8: Scientific Evidence from Literature
+        md.append("## 8. Scientific Evidence from Literature\n")
+        articles = data.get("scientific_literature", [])
+        
+        if articles:
+            md.append(f"*{len(articles)} relevant scientific article(s) found in PubMed.*\n\n")
+            
+            for i, article in enumerate(articles[:10], 1):
+                md.append(f"### {i}. {article.get('title', 'No title')}\n")
+                
+                authors = article.get("authors", [])
+                if authors:
+                    author_str = ", ".join(authors[:3])
+                    if len(authors) > 3:
+                        author_str += " et al."
+                    md.append(f"**Authors:** {author_str}\n")
+                
+                journal = article.get("journal", "Unknown")
+                year = article.get("publication_year", "N/A")
+                md.append(f"**Journal:** {journal} ({year})\n")
+                
+                pmid = article.get("pmid", "")
+                url = article.get("url", f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/")
+                md.append(f"**PubMed:** [{pmid}]({url})\n")
+                
+                relevance = article.get("relevance", "")
+                if relevance:
+                    md.append(f"**Relevance:** {relevance.replace(':', ' - ').replace('_', ' ').title()}\n")
+                
+                abstract = article.get("abstract", "")
+                if abstract:
+                    # Truncate abstract for readability
+                    abstract_preview = abstract[:500] + "..." if len(abstract) > 500 else abstract
+                    md.append(f"\n> {abstract_preview}\n")
+                
+                md.append("\n")
+        else:
+            md.append("*No scientific literature found for this drug.*\n")
+        md.append("\n")
+        
+        # Section 9: Data Sources
+        md.append("## 9. Data Sources & References\n")
         md.append("This report integrates data from the following sources:\n\n")
         md.append("- **PubChem** - Chemical structure and properties\n")
         md.append("  - https://pubchem.ncbi.nlm.nih.gov/\n")
@@ -459,14 +500,61 @@ class SafetyReportGenerator:
             story.append(Paragraph("No mechanistic explanation available.", styles['BodyCustom']))
         story.append(Spacer(1, 12))
         
-        # Section 8: Data Sources
-        story.append(Paragraph("8. Data Sources", styles['SectionHeader']))
+        # Section 8: Scientific Evidence from Literature
+        story.append(PageBreak())
+        story.append(Paragraph("8. Scientific Evidence from Literature", styles['SectionHeader']))
+        articles = data.get("scientific_literature", [])
+        
+        if articles:
+            story.append(Paragraph(
+                f"<i>{len(articles)} relevant scientific article(s) found in PubMed.</i>",
+                styles['BodyCustom']
+            ))
+            story.append(Spacer(1, 8))
+            
+            for i, article in enumerate(articles[:8], 1):  # Limit to 8 in PDF
+                # Article title
+                title = article.get("title", "No title")[:100]
+                story.append(Paragraph(f"<b>{i}. {title}</b>", styles['BodyCustom']))
+                
+                # Authors and journal
+                authors = article.get("authors", [])
+                author_str = ", ".join(authors[:3])
+                if len(authors) > 3:
+                    author_str += " et al."
+                
+                journal = article.get("journal", "Unknown Journal")
+                year = article.get("publication_year", "N/A")
+                pmid = article.get("pmid", "")
+                
+                story.append(Paragraph(
+                    f"{author_str} - <i>{journal}</i> ({year}) - PMID: {pmid}",
+                    styles['BodyCustom']
+                ))
+                
+                # Abstract preview
+                abstract = article.get("abstract", "")
+                if abstract:
+                    abstract_preview = abstract[:300] + "..." if len(abstract) > 300 else abstract
+                    story.append(Paragraph(
+                        f"<font size='9' color='#666666'>{abstract_preview}</font>",
+                        styles['BodyCustom']
+                    ))
+                
+                story.append(Spacer(1, 8))
+        else:
+            story.append(Paragraph("No scientific literature found for this drug.", styles['BodyCustom']))
+        story.append(Spacer(1, 12))
+        
+        # Section 9: Data Sources
+        story.append(Paragraph("9. Data Sources", styles['SectionHeader']))
         sources = [
             "PubChem - Chemical structure and properties (pubchem.ncbi.nlm.nih.gov)",
             "ChEMBL - Drug-target relationships (www.ebi.ac.uk/chembl)",
             "UniProt - Protein functional information (www.uniprot.org)",
             "KEGG - Biological pathways (www.kegg.jp)",
             "OpenFDA/FAERS - Adverse event reports (open.fda.gov)",
+            "PubMed - Scientific literature (pubmed.ncbi.nlm.nih.gov)",
         ]
         for source in sources:
             story.append(Paragraph(f"• {source}", styles['BodyCustom']))
