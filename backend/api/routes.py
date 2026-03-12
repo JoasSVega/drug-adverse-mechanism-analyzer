@@ -1,0 +1,390 @@
+"""
+FastAPI Routes for Drug Analysis API.
+
+Defines the REST API endpoints for the drug adverse mechanism analyzer.
+"""
+
+import logging
+from typing import Optional
+import base64
+
+from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi.responses import Response
+
+from ..models.schemas import (
+    DrugAnalysisRequest, DrugAnalysisResponse,
+    ReportRequest, ReportResponse,
+    NetworkResponse, NetworkNode, NetworkEdge
+)
+from ..pipeline.drug_analyzer import DrugAnalyzer
+from ..network.network_builder import PharmacologicalNetworkBuilder
+from ..report.report_generator import SafetyReportGenerator
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+# Global instances (will be initialized on first request)
+_analyzer: Optional[DrugAnalyzer] = None
+_network_builder: Optional[PharmacologicalNetworkBuilder] = None
+_report_generator: Optional[SafetyReportGenerator] = None
+
+
+def get_analyzer() -> DrugAnalyzer:
+    """Get or create the DrugAnalyzer instance."""
+    global _analyzer
+    if _analyzer is None:
+        _analyzer = DrugAnalyzer()
+    return _analyzer
+
+
+def get_network_builder() -> PharmacologicalNetworkBuilder:
+    """Get or create the NetworkBuilder instance."""
+    global _network_builder
+    if _network_builder is None:
+        _network_builder = PharmacologicalNetworkBuilder()
+    return _network_builder
+
+
+def get_report_generator() -> SafetyReportGenerator:
+    """Get or create the ReportGenerator instance."""
+    global _report_generator
+    if _report_generator is None:
+        _report_generator = SafetyReportGenerator()
+    return _report_generator
+
+
+@router.post(
+    "/analyze-drug",
+    response_model=DrugAnalysisResponse,
+    summary="Analyze a drug for adverse mechanisms",
+    description="""
+    Performs comprehensive analysis of a drug including:
+    - Chemical structure (PubChem)
+    - Molecular targets (ChEMBL)
+    - Protein functions (UniProt)
+    - Biological pathways (KEGG)
+    - Adverse events (OpenFDA/FAERS)
+    - Mechanistic interpretation
+    
+    Returns a complete report linking drug mechanisms to potential adverse effects.
+    """,
+    response_description="Complete drug analysis report",
+    tags=["Drug Analysis"]
+)
+async def analyze_drug(request: DrugAnalysisRequest) -> DrugAnalysisResponse:
+    """
+    Analyze a drug and generate mechanistic explanation for adverse events.
+    
+    Args:
+        request: DrugAnalysisRequest containing the drug name
+        
+    Returns:
+        DrugAnalysisResponse with complete analysis
+        
+    Raises:
+        HTTPException: If analysis fails
+    """
+    drug_name = request.drug_name.strip()
+    
+    if not drug_name:
+        raise HTTPException(
+            status_code=400,
+            detail="Drug name cannot be empty"
+        )
+    
+    logger.info(f"Received analysis request for: {drug_name}")
+    
+    try:
+        analyzer = get_analyzer()
+        result = await analyzer.analyze(drug_name)
+        
+        logger.info(f"Analysis completed for: {drug_name}")
+        return result
+        
+    except Exception as e:
+        logger.error(f"Analysis failed for {drug_name}: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Analysis failed: {str(e)}"
+        )
+
+
+@router.get(
+    "/health",
+    summary="Health check endpoint",
+    tags=["System"]
+)
+async def health_check():
+    """Check if the API is running."""
+    return {"status": "healthy", "service": "Drug Adverse Mechanism Analyzer", "version": "2.0.0"}
+
+
+@router.get(
+    "/example-drugs",
+    summary="Get example drug names for testing",
+    tags=["System"]
+)
+async def get_example_drugs():
+    """Return a list of example drugs that work well with the analysis."""
+    return {
+        "examples": [
+            {"name": "ibuprofen", "category": "NSAID"},
+            {"name": "aspirin", "category": "NSAID"},
+            {"name": "metformin", "category": "Antidiabetic"},
+            {"name": "atorvastatin", "category": "Statin"},
+            {"name": "omeprazole", "category": "PPI"},
+            {"name": "lisinopril", "category": "ACE inhibitor"},
+            {"name": "metoprolol", "category": "Beta blocker"},
+            {"name": "sertraline", "category": "SSRI"},
+            {"name": "amoxicillin", "category": "Antibiotic"},
+            {"name": "prednisone", "category": "Corticosteroid"}
+        ],
+        "note": "These drugs have good coverage across our data sources"
+    }
+
+
+# ============================================================================
+# Network Visualization Endpoints
+# ============================================================================
+
+@router.post(
+    "/generate-network",
+    response_model=NetworkResponse,
+    summary="Generate pharmacological network visualization",
+    description="""
+    Generates an interactive network visualization showing relationships between:
+    - Drug and its molecular targets
+    - Targets and related proteins
+    - Proteins and biological pathways
+    - Pathways and adverse events
+    
+    Returns network data and an HTML visualization using PyVis.
+    """,
+    tags=["Network"]
+)
+async def generate_network(request: DrugAnalysisRequest) -> NetworkResponse:
+    """
+    Generate a pharmacological network for a drug.
+    
+    Args:
+        request: DrugAnalysisRequest containing the drug name
+        
+    Returns:
+        NetworkResponse with nodes, edges, and HTML visualization
+    """
+    drug_name = request.drug_name.strip()
+    
+    if not drug_name:
+        raise HTTPException(status_code=400, detail="Drug name cannot be empty")
+    
+    logger.info(f"Generating network for: {drug_name}")
+    
+    try:
+        # First get the analysis data
+        analyzer = get_analyzer()
+        result = await analyzer.analyze(drug_name)
+        
+        # Build the network
+        builder = get_network_builder()
+        builder.build_network(
+            drug_name=result.drug,
+            smiles=result.smiles,
+            targets=[t.model_dump() for t in result.targets],
+            proteins=[p.model_dump() for p in result.proteins],
+            pathways=[p.model_dump() for p in result.pathways],
+            adverse_events=[e.model_dump() for e in result.adverse_events]
+        )
+        
+        # Get nodes and edges
+        nodes, edges = builder.get_nodes_and_edges()
+        
+        # Generate HTML visualization
+        html_viz = builder.export_to_pyvis()
+        
+        # Get stats
+        stats = builder.get_network_stats()
+        
+        # Convert to response models
+        network_nodes = [
+            NetworkNode(
+                id=n["id"],
+                label=n["label"],
+                node_type=n["node_type"],
+                properties=n.get("properties", {})
+            )
+            for n in nodes
+        ]
+        
+        network_edges = [
+            NetworkEdge(
+                source=e["source"],
+                target=e["target"],
+                edge_type=e["edge_type"],
+                weight=e.get("weight", 1.0)
+            )
+            for e in edges
+        ]
+        
+        logger.info(f"Network generated: {len(network_nodes)} nodes, {len(network_edges)} edges")
+        
+        return NetworkResponse(
+            drug_name=drug_name,
+            nodes=network_nodes,
+            edges=network_edges,
+            html_visualization=html_viz,
+            stats=stats
+        )
+        
+    except Exception as e:
+        logger.error(f"Network generation failed for {drug_name}: {e}")
+        raise HTTPException(status_code=500, detail=f"Network generation failed: {str(e)}")
+
+
+@router.get(
+    "/network-html/{drug_name}",
+    summary="Get network visualization as HTML",
+    description="Returns the interactive PyVis network visualization as an HTML page.",
+    tags=["Network"]
+)
+async def get_network_html(drug_name: str):
+    """
+    Get the network visualization as a downloadable HTML file.
+    """
+    try:
+        # Generate network
+        analyzer = get_analyzer()
+        result = await analyzer.analyze(drug_name)
+        
+        builder = get_network_builder()
+        builder.build_network(
+            drug_name=result.drug,
+            smiles=result.smiles,
+            targets=[t.model_dump() for t in result.targets],
+            proteins=[p.model_dump() for p in result.proteins],
+            pathways=[p.model_dump() for p in result.pathways],
+            adverse_events=[e.model_dump() for e in result.adverse_events]
+        )
+        
+        html_content = builder.export_to_pyvis()
+        
+        return Response(
+            content=html_content,
+            media_type="text/html",
+            headers={
+                "Content-Disposition": f"attachment; filename={drug_name}_network.html"
+            }
+        )
+        
+    except Exception as e:
+        logger.error(f"Failed to generate network HTML: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============================================================================
+# Report Generation Endpoints
+# ============================================================================
+
+@router.post(
+    "/generate-report",
+    response_model=ReportResponse,
+    summary="Generate scientific safety report",
+    description="""
+    Generates a comprehensive scientific safety report for a drug including:
+    - Drug overview and chemical information
+    - Known and predicted molecular targets
+    - Biological pathways
+    - Associated adverse events
+    - Mechanistic explanation
+    - Data sources and references
+    
+    Available formats: PDF and Markdown
+    """,
+    tags=["Report"]
+)
+async def generate_report(request: ReportRequest) -> ReportResponse:
+    """
+    Generate a scientific safety report for a drug.
+    
+    Args:
+        request: ReportRequest containing drug name and format
+        
+    Returns:
+        ReportResponse with report content
+    """
+    drug_name = request.drug_name.strip()
+    format_type = request.format.lower()
+    
+    if not drug_name:
+        raise HTTPException(status_code=400, detail="Drug name cannot be empty")
+    
+    if format_type not in ["pdf", "markdown"]:
+        raise HTTPException(status_code=400, detail="Format must be 'pdf' or 'markdown'")
+    
+    logger.info(f"Generating {format_type} report for: {drug_name}")
+    
+    try:
+        # First get the analysis data
+        analyzer = get_analyzer()
+        result = await analyzer.analyze(drug_name)
+        
+        # Generate report
+        generator = get_report_generator()
+        report_data = generator.generate_report(
+            drug_data=result.model_dump(),
+            format=format_type
+        )
+        
+        logger.info(f"Report generated: {report_data['filename']}")
+        
+        return ReportResponse(**report_data)
+        
+    except Exception as e:
+        logger.error(f"Report generation failed for {drug_name}: {e}")
+        raise HTTPException(status_code=500, detail=f"Report generation failed: {str(e)}")
+
+
+@router.get(
+    "/download-report/{drug_name}",
+    summary="Download safety report as PDF",
+    description="Generates and downloads a PDF safety report for the specified drug.",
+    tags=["Report"]
+)
+async def download_report(drug_name: str, format: str = "pdf"):
+    """
+    Download a generated report.
+    
+    Args:
+        drug_name: Name of the drug
+        format: Report format (pdf or markdown)
+    """
+    try:
+        # Generate analysis
+        analyzer = get_analyzer()
+        result = await analyzer.analyze(drug_name)
+        
+        # Generate report
+        generator = get_report_generator()
+        report_data = generator.generate_report(
+            drug_data=result.model_dump(),
+            format=format
+        )
+        
+        if format == "pdf":
+            content = base64.b64decode(report_data["content_base64"])
+            media_type = "application/pdf"
+        else:
+            content = report_data["markdown_content"].encode('utf-8')
+            media_type = "text/markdown"
+        
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={
+                "Content-Disposition": f"attachment; filename={report_data['filename']}"
+            }
+        )
+        
+    except Exception as e:
+        logger.error(f"Failed to download report: {e}")
+        raise HTTPException(status_code=500, detail=str(e))

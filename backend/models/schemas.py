@@ -1,0 +1,212 @@
+"""
+Pydantic models for Drug Adverse Mechanism Analyzer.
+
+This module defines the data schemas used for API requests and responses,
+as well as internal data structures for the analysis pipeline.
+"""
+
+from typing import List, Optional, Literal
+from pydantic import BaseModel, Field
+
+
+class DrugAnalysisRequest(BaseModel):
+    """Request model for drug analysis endpoint."""
+    drug_name: str = Field(
+        ..., 
+        description="Name of the drug to analyze (in English)",
+        min_length=1,
+        max_length=200,
+        examples=["ibuprofen", "aspirin", "metformin"]
+    )
+
+
+class TargetInfo(BaseModel):
+    """Information about a molecular target of the drug."""
+    target_id: Optional[str] = Field(default=None, description="ChEMBL target identifier")
+    target_name: Optional[str] = Field(default=None, description="Human-readable target name")
+    target_type: Optional[str] = Field(default=None, description="Type of target (e.g., protein, enzyme)")
+    organism: Optional[str] = Field(default="Homo sapiens", description="Target organism")
+    uniprot_id: Optional[str] = Field(default=None, description="UniProt accession number")
+    action_type: Optional[str] = Field(default=None, description="Mechanism of action")
+    # New fields for predicted targets
+    source: Literal["known", "predicted"] = Field(default="known", description="Source of target information")
+    prediction_probability: Optional[float] = Field(default=None, description="Prediction probability (0-1) for predicted targets")
+    
+    @classmethod
+    def is_valid_target(cls, target_data: dict) -> bool:
+        """Check if target data has minimum required fields to be useful."""
+        target_name = target_data.get("target_name")
+        target_id = target_data.get("target_id")
+        # At least one identifier should be present and non-empty
+        return bool(target_name or target_id)
+
+
+class ProteinInfo(BaseModel):
+    """Protein functional information from UniProt."""
+    uniprot_id: Optional[str] = Field(default="Unknown", description="UniProt accession number")
+    protein_name: Optional[str] = Field(default="Unknown", description="Protein name")
+    gene_name: Optional[str] = Field(default=None, description="Gene symbol")
+    function: Optional[str] = Field(default=None, description="Protein function description")
+    subcellular_location: Optional[str] = Field(default=None, description="Where the protein is located in the cell")
+    tissue_specificity: Optional[str] = Field(default=None, description="Tissue distribution")
+    involvement_in_disease: Optional[str] = Field(default=None, description="Associated diseases")
+    
+    @classmethod
+    def is_valid_protein(cls, protein_data: dict) -> bool:
+        """Check if protein data has minimum required fields to be useful."""
+        uniprot_id = protein_data.get("uniprot_id")
+        protein_name = protein_data.get("protein_name")
+        return bool(uniprot_id or protein_name)
+
+
+class PathwayInfo(BaseModel):
+    """Biological pathway information from KEGG/Reactome."""
+    pathway_id: Optional[str] = Field(default="Unknown", description="Pathway identifier")
+    pathway_name: Optional[str] = Field(default="Unknown", description="Pathway name")
+    source: Optional[str] = Field(default="Unknown", description="Data source (KEGG or Reactome)")
+    description: Optional[str] = Field(default=None, description="Pathway description")
+    url: Optional[str] = Field(default=None, description="Link to pathway details")
+    
+    @classmethod
+    def is_valid_pathway(cls, pathway_data: dict) -> bool:
+        """Check if pathway data has minimum required fields to be useful."""
+        pathway_id = pathway_data.get("pathway_id")
+        pathway_name = pathway_data.get("pathway_name")
+        return bool(pathway_id or pathway_name)
+
+
+class AdverseEventInfo(BaseModel):
+    """Adverse drug reaction information from SIDER."""
+    adverse_event: Optional[str] = Field(default="Unknown", description="Name of the adverse event")
+    frequency: Optional[str] = Field(default=None, description="Frequency of occurrence")
+    severity: Optional[str] = Field(default=None, description="Severity level")
+    meddra_concept_type: Optional[str] = Field(default=None, description="MedDRA concept type")
+    
+    @classmethod
+    def is_valid_event(cls, event_data: dict) -> bool:
+        """Check if adverse event data has minimum required fields to be useful."""
+        adverse_event = event_data.get("adverse_event")
+        return bool(adverse_event)
+
+
+class DrugAnalysisResponse(BaseModel):
+    """Complete response model for drug analysis."""
+    drug: str = Field(..., description="Analyzed drug name")
+    smiles: Optional[str] = Field(default=None, description="SMILES chemical structure notation")
+    pubchem_cid: Optional[str] = Field(default=None, description="PubChem Compound ID")
+    chembl_id: Optional[str] = Field(default=None, description="ChEMBL compound ID")
+    molecular_formula: Optional[str] = Field(default=None, description="Molecular formula")
+    molecular_weight: Optional[float] = Field(default=None, description="Molecular weight in g/mol")
+    targets: List[TargetInfo] = Field(default_factory=list, description="List of molecular targets")
+    proteins: List[ProteinInfo] = Field(default_factory=list, description="List of protein information")
+    pathways: List[PathwayInfo] = Field(default_factory=list, description="List of biological pathways")
+    adverse_events: List[AdverseEventInfo] = Field(default_factory=list, description="List of adverse events")
+    mechanistic_summary: str = Field(default="", description="AI-generated mechanistic explanation")
+    analysis_status: str = Field(default="complete", description="Status of the analysis")
+    errors: List[str] = Field(default_factory=list, description="Any errors encountered during analysis")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "drug": "ibuprofen",
+                "smiles": "CC(C)CC1=CC=C(C=C1)C(C)C(=O)O",
+                "pubchem_cid": "3672",
+                "chembl_id": "CHEMBL521",
+                "molecular_formula": "C13H18O2",
+                "molecular_weight": 206.28,
+                "targets": [
+                    {
+                        "target_id": "CHEMBL2007",
+                        "target_name": "Cyclooxygenase-2",
+                        "target_type": "SINGLE PROTEIN",
+                        "organism": "Homo sapiens",
+                        "uniprot_id": "P35354",
+                        "action_type": "INHIBITOR",
+                        "source": "known",
+                        "prediction_probability": None
+                    }
+                ],
+                "proteins": [
+                    {
+                        "uniprot_id": "P35354",
+                        "protein_name": "Prostaglandin G/H synthase 2",
+                        "gene_name": "PTGS2",
+                        "function": "Converts arachidonic acid to prostaglandin H2"
+                    }
+                ],
+                "pathways": [
+                    {
+                        "pathway_id": "hsa00590",
+                        "pathway_name": "Arachidonic acid metabolism",
+                        "source": "KEGG"
+                    }
+                ],
+                "adverse_events": [
+                    {
+                        "adverse_event": "Gastrointestinal bleeding",
+                        "frequency": "Common"
+                    }
+                ],
+                "mechanistic_summary": "Ibuprofen inhibits COX-2, reducing prostaglandin synthesis..."
+            }
+        }
+
+
+# ============================================================================
+# Report Generation Models
+# ============================================================================
+
+class ReportRequest(BaseModel):
+    """Request model for report generation endpoint."""
+    drug_name: str = Field(
+        ..., 
+        description="Name of the drug to generate report for",
+        min_length=1,
+        max_length=200,
+        examples=["aspirin", "ibuprofen"]
+    )
+    format: Literal["pdf", "markdown"] = Field(
+        default="pdf",
+        description="Output format for the report"
+    )
+
+
+class ReportResponse(BaseModel):
+    """Response model for report generation."""
+    drug_name: str = Field(..., description="Drug name the report was generated for")
+    format: str = Field(..., description="Report format (pdf or markdown)")
+    filename: str = Field(..., description="Generated filename")
+    content_base64: Optional[str] = Field(default=None, description="Base64 encoded content for PDF")
+    markdown_content: Optional[str] = Field(default=None, description="Markdown content if format is markdown")
+    generated_at: str = Field(..., description="Timestamp of report generation")
+
+
+# ============================================================================
+# Network Visualization Models
+# ============================================================================
+
+class NetworkNode(BaseModel):
+    """A node in the pharmacological network."""
+    id: str = Field(..., description="Unique node identifier")
+    label: str = Field(..., description="Display label")
+    node_type: Literal["drug", "target", "protein", "pathway", "adverse_event"] = Field(
+        ..., description="Type of node"
+    )
+    properties: dict = Field(default_factory=dict, description="Additional node properties")
+
+
+class NetworkEdge(BaseModel):
+    """An edge connecting two nodes in the network."""
+    source: str = Field(..., description="Source node ID")
+    target: str = Field(..., description="Target node ID")
+    edge_type: str = Field(..., description="Type of relationship")
+    weight: float = Field(default=1.0, description="Edge weight")
+
+
+class NetworkResponse(BaseModel):
+    """Response model for network visualization data."""
+    drug_name: str = Field(..., description="Drug the network is for")
+    nodes: List[NetworkNode] = Field(default_factory=list, description="Network nodes")
+    edges: List[NetworkEdge] = Field(default_factory=list, description="Network edges")
+    html_visualization: Optional[str] = Field(default=None, description="HTML content for PyVis visualization")
+    stats: dict = Field(default_factory=dict, description="Network statistics")
