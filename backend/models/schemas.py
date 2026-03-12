@@ -28,9 +28,12 @@ class TargetInfo(BaseModel):
     organism: Optional[str] = Field(default="Homo sapiens", description="Target organism")
     uniprot_id: Optional[str] = Field(default=None, description="UniProt accession number")
     action_type: Optional[str] = Field(default=None, description="Mechanism of action")
-    # New fields for predicted targets
+    # New fields for predicted targets (SwissTargetPrediction compatible)
     source: Literal["known", "predicted"] = Field(default="known", description="Source of target information")
     prediction_probability: Optional[float] = Field(default=None, description="Prediction probability (0-1) for predicted targets")
+    common_name: Optional[str] = Field(default=None, description="Gene symbol / Common name (e.g., PTGS1, PTGS2)")
+    chembl_id: Optional[str] = Field(default=None, description="ChEMBL ID for the target")
+    target_class: Optional[str] = Field(default=None, description="Target class (e.g., Oxidoreductase, Enzyme)")
     
     @classmethod
     def is_valid_target(cls, target_data: dict) -> bool:

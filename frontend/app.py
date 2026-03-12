@@ -278,7 +278,7 @@ def display_overview(result: Dict[str, Any]):
 
 
 def display_targets(result: Dict[str, Any]):
-    """Display targets tab with known and predicted targets."""
+    """Display targets tab with known and predicted targets in SwissTargetPrediction format."""
     targets = result.get("targets", [])
     proteins = result.get("proteins", [])
     
@@ -286,50 +286,99 @@ def display_targets(result: Dict[str, Any]):
     known_targets = [t for t in targets if t.get("source", "known") == "known"]
     predicted_targets = [t for t in targets if t.get("source") == "predicted"]
     
-    col1, col2 = st.columns(2)
+    # Known Targets Section
+    st.subheader("🎯 Known Molecular Targets")
+    st.caption("Targets from ChEMBL database with experimental evidence")
     
-    with col1:
-        st.subheader("🎯 Known Molecular Targets")
-        st.caption("Targets from ChEMBL database with experimental evidence")
-        
-        if known_targets:
-            for target in known_targets:
-                with st.expander(target.get("target_name", "Unknown Target")):
-                    st.markdown(f"**ID:** {target.get('target_id', 'N/A')}")
-                    st.markdown(f"**Type:** {target.get('target_type', 'N/A')}")
-                    st.markdown(f"**Action:** {target.get('action_type', 'N/A')}")
-                    st.markdown(f"**Organism:** {target.get('organism', 'N/A')}")
-                    if target.get("uniprot_id"):
-                        st.markdown(f"**UniProt:** [{target['uniprot_id']}](https://www.uniprot.org/uniprotkb/{target['uniprot_id']})")
-        else:
-            st.info("No known targets found for this drug.")
+    if known_targets:
+        known_data = []
+        for target in known_targets:
+            known_data.append({
+                "Target": target.get("target_name", "Unknown")[:40],
+                "Common Name": target.get("common_name", "-"),
+                "UniProt ID": target.get("uniprot_id", "-"),
+                "ChEMBL ID": target.get("target_id", "-"),
+                "Target Class": target.get("target_type", "-"),
+                "Action": target.get("action_type", "-")
+            })
+        df_known = pd.DataFrame(known_data)
+        st.dataframe(df_known, hide_index=True)
+    else:
+        st.info("No known targets found for this drug.")
     
-    with col2:
-        st.subheader("🔮 Predicted Molecular Targets")
-        st.caption("Computationally predicted targets (require experimental validation)")
+    # Predicted Targets Section - SwissTargetPrediction Style Table
+    st.subheader("🔮 Predicted Molecular Targets")
+    st.caption("Computationally predicted targets (compatible with SwissTargetPrediction format)")
+    
+    if predicted_targets:
+        # Create DataFrame for predicted targets
+        pred_data = []
+        for target in predicted_targets:
+            prob = target.get("prediction_probability", 0)
+            pred_data.append({
+                "Target": target.get("target_name", "Unknown")[:45],
+                "Common Name": target.get("common_name", "-"),
+                "UniProt ID": target.get("uniprot_id", "-"),
+                "ChEMBL ID": target.get("target_id") or target.get("chembl_id", "-"),
+                "Target Class": target.get("target_type", "-"),
+                "Probability": prob
+            })
         
-        if predicted_targets:
-            for target in predicted_targets:
-                prob = target.get("prediction_probability")
-                prob_str = f"{prob:.1%}" if prob else "N/A"
-                
-                # Color based on probability
-                if prob and prob >= 0.7:
-                    icon = "🟢"
-                elif prob and prob >= 0.5:
-                    icon = "🟡"
+        df_pred = pd.DataFrame(pred_data)
+        
+        # Sort by probability
+        df_pred = df_pred.sort_values("Probability", ascending=False)
+        
+        # Style the probability column with color gradient
+        def color_probability(val):
+            if isinstance(val, (int, float)):
+                if val >= 0.8:
+                    return 'background-color: #4CAF50; color: white'  # Green
+                elif val >= 0.6:
+                    return 'background-color: #8BC34A; color: black'  # Light green
+                elif val >= 0.4:
+                    return 'background-color: #FFC107; color: black'  # Yellow
+                elif val >= 0.2:
+                    return 'background-color: #FF9800; color: black'  # Orange
                 else:
-                    icon = "🟠"
-                
-                with st.expander(f"{icon} {target.get('target_name', 'Unknown')} ({prob_str})"):
-                    st.markdown(f"**Probability:** {prob_str}")
-                    st.markdown(f"**Type:** {target.get('target_type', 'N/A')}")
-                    st.markdown(f"**Organism:** {target.get('organism', 'N/A')}")
-                    if target.get("uniprot_id"):
-                        st.markdown(f"**UniProt:** [{target['uniprot_id']}](https://www.uniprot.org/uniprotkb/{target['uniprot_id']})")
-                    st.info("⚠️ This is a computational prediction and requires experimental validation.")
-        else:
-            st.info("No predicted targets available. Ensure SMILES structure is available for prediction.")
+                    return 'background-color: #f44336; color: white'  # Red
+            return ''
+        
+        # Format probability as percentage
+        df_display = df_pred.copy()
+        df_display["Probability"] = df_pred["Probability"].apply(lambda x: f"{x:.1%}" if pd.notna(x) else "-")
+        
+        # Apply styling
+        styled_df = df_pred.style.map(
+            color_probability, subset=["Probability"]
+        ).format({"Probability": "{:.1%}"})
+        
+        st.dataframe(styled_df, hide_index=True)
+        
+        # Summary stats
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            high_conf = len([t for t in predicted_targets if (t.get("prediction_probability") or 0) >= 0.6])
+            st.metric("High Confidence (≥60%)", high_conf)
+        with col2:
+            med_conf = len([t for t in predicted_targets if 0.4 <= (t.get("prediction_probability") or 0) < 0.6])
+            st.metric("Medium Confidence (40-60%)", med_conf)
+        with col3:
+            low_conf = len([t for t in predicted_targets if (t.get("prediction_probability") or 0) < 0.4])
+            st.metric("Lower Confidence (<40%)", low_conf)
+        
+        # Download option
+        csv = df_display.to_csv(index=False)
+        st.download_button(
+            label="📥 Download Predicted Targets (CSV)",
+            data=csv,
+            file_name=f"{result.get('drug', 'drug')}_predicted_targets.csv",
+            mime="text/csv"
+        )
+        
+        st.info("⚠️ Predicted targets require experimental validation. Probability indicates computational confidence based on chemical structure similarity.")
+    else:
+        st.warning("No predicted targets available. Ensure SMILES structure is available for prediction.")
     
     # Protein Information
     st.subheader("🧬 Protein Information")

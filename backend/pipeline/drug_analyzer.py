@@ -179,7 +179,8 @@ class DrugAnalyzer:
                 prediction_result = await self._safe_call(
                     self.target_predictor.predict_targets,
                     smiles=smiles,
-                    drug_name=drug_name
+                    drug_name=drug_name,
+                    top_n=25  # Request more predictions
                 )
                 
                 if prediction_result and prediction_result.get("found"):
@@ -191,21 +192,22 @@ class DrugAnalyzer:
                             logger.debug(f"Skipping predicted target '{pred_name}' - already known")
                             continue
                         
-                        # Skip low-probability predictions
+                        # Skip very low-probability predictions (lowered threshold)
                         prob = pred.get("probability", 0)
-                        if prob < 0.3:  # Threshold for inclusion
+                        if prob < 0.20:  # Lower threshold to include more targets
                             continue
                         
                         try:
                             pred_target = TargetInfo(
-                                target_id=pred.get("target_id"),
+                                target_id=pred.get("chembl_id") or pred.get("target_id"),
                                 target_name=pred_name,
                                 target_type=pred.get("target_class", "Predicted"),
                                 organism="Homo sapiens",
                                 uniprot_id=pred.get("uniprot_id"),
                                 action_type=None,
                                 source="predicted",
-                                prediction_probability=prob
+                                prediction_probability=prob,
+                                common_name=pred.get("common_name")  # Add common name
                             )
                             predicted_targets.append(pred_target)
                             
@@ -228,7 +230,7 @@ class DrugAnalyzer:
         # Merge known and predicted targets
         # Known targets first, then predicted (sorted by probability)
         predicted_targets.sort(key=lambda x: x.prediction_probability or 0, reverse=True)
-        targets.extend(predicted_targets[:10])  # Limit predicted targets
+        targets.extend(predicted_targets[:20])  # Increased limit to 20 predicted targets
         
         # Step 3 & 4: Get protein data and pathways based on targets
         proteins = []
