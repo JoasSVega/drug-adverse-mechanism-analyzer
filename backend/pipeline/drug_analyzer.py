@@ -16,6 +16,19 @@ from ..services.kegg_service import KEGGService
 from ..services.sider_service import SIDERService
 from ..services.target_prediction_service import TargetPredictionService
 from ..services.pubmed_service import PubMedService
+# Phase 1 services
+from ..services.drugbank_service import DrugBankService
+from ..services.bindingdb_service import BindingDBService
+from ..services.reactome_service import ReactomeService
+# Phase 2 services
+from ..services.clinical_trials_service import ClinicalTrialsService
+from ..services.dailymed_service import DailyMedService
+# Phase 3 services
+from ..services.string_service import STRINGService
+from ..services.disgenet_service import DisGeNETService
+# Core infrastructure
+from ..core.data_integrator import DataIntegrator
+from ..core.confidence_scorer import ConfidenceScorer
 from ..models.schemas import (
     DrugAnalysisResponse,
     TargetInfo,
@@ -64,12 +77,29 @@ class DrugAnalyzer:
         self.pubmed = PubMedService()
         self.summary_generator = MechanisticSummaryGenerator()
         
+        # Phase 1 services
+        self.drugbank = DrugBankService()
+        self.bindingdb = BindingDBService()
+        self.reactome = ReactomeService()
+        # Phase 2 services
+        self.clinical_trials = ClinicalTrialsService()
+        self.dailymed = DailyMedService()
+        # Phase 3 services
+        self.string_db = STRINGService()
+        self.disgenet = DisGeNETService()
+        # Core infrastructure
+        self.data_integrator = DataIntegrator()
+        self.confidence_scorer = ConfidenceScorer()
+        
         self.enable_target_prediction = enable_target_prediction
         self.enable_pubmed = enable_pubmed
         
         self._services = [
             self.pubchem, self.chembl, self.uniprot,
-            self.kegg, self.sider, self.target_predictor, self.pubmed
+            self.kegg, self.sider, self.target_predictor, self.pubmed,
+            self.drugbank, self.bindingdb, self.reactome,
+            self.clinical_trials, self.dailymed,
+            self.string_db, self.disgenet
         ]
     
     async def close(self):
@@ -399,6 +429,231 @@ class DrugAnalyzer:
                 logger.error(f"PubMed retrieval failed: {e}")
                 errors.append("PubMed: Service error (non-critical)")
         
+        # ================================================================
+        # PHASE 1-3 EXPANSION: Additional data enrichment
+        # ================================================================
+        
+        # Phase 1: DrugBank metadata, BindingDB affinities, Reactome pathways
+        drug_description = None
+        drug_classification = None
+        
+        phase1_tasks = []
+        phase1_tasks.append(asyncio.create_task(
+            self._safe_call(self.drugbank.get_drug_metadata, drug_name)
+        ))
+        if smiles:
+            phase1_tasks.append(asyncio.create_task(
+                self._safe_call(self.bindingdb.get_binding_affinities, smiles, drug_name)
+            ))
+        else:
+            phase1_tasks.append(asyncio.create_task(self._noop()))
+        
+        if uniprot_ids:
+            phase1_tasks.append(asyncio.create_task(
+                self._safe_call(self.reactome.get_pathways_for_proteins, list(uniprot_ids))
+            ))
+        else:
+            phase1_tasks.append(asyncio.create_task(self._noop()))
+        
+        # Phase 2: ClinicalTrials, DailyMed
+        phase2_tasks = [
+            asyncio.create_task(self._safe_call(self.clinical_trials.get_trials_for_drug, drug_name)),
+            asyncio.create_task(self._safe_call(self.dailymed.get_drug_label, drug_name)),
+        ]
+        
+        # Phase 3: STRING PPI, DisGeNET
+        gene_names = [p.gene_name for p in proteins if p.gene_name]
+        phase3_tasks = []
+        if gene_names:
+            phase3_tasks.append(asyncio.create_task(
+                self._safe_call(self.string_db.get_interactions, gene_names[:10])
+            ))
+            phase3_tasks.append(asyncio.create_task(
+                self._safe_call(self.disgenet.get_diseases_for_genes, gene_names[:10])
+            ))
+        
+        # Await all expansion tasks
+        try:
+            drugbank_result, bindingdb_result, reactome_result = await asyncio.gather(*phase1_tasks)
+        except Exception:
+            drugbank_result = bindingdb_result = reactome_result = None
+        
+        try:
+            ct_result, dailymed_result = await asyncio.gather(*phase2_tasks)
+        except Exception:
+            ct_result = dailymed_result = None
+        
+        string_result = disgenet_result = None
+        if phase3_tasks:
+            try:
+                phase3_results = await asyncio.gather(*phase3_tasks)
+                string_result = phase3_results[0] if len(phase3_results) > 0 else None
+                disgenet_result = phase3_results[1] if len(phase3_results) > 1 else None
+            except Exception:
+                pass
+        
+        # ---- Process Phase 1 results ----
+        # DrugBank metadata
+        if drugbank_result and drugbank_result.get("found"):
+            drug_description = drugbank_result.get("description")
+            drug_classification = drugbank_result.get("classification")
+        
+        # BindingDB affinities → enrich targets
+        if bindingdb_result and bindingdb_result.get("found"):
+            for target in targets:
+                best_affinity = self.bindingdb.get_affinity_for_target(
+                    bindingdb_result.get("affinities", []),
+                    target.target_name or ""
+                )
+                if best_affinity:
+                    target.binding_affinity = best_affinity.get("affinity_value")
+                    target.affinity_type = best_affinity.get("affinity_type")
+                    target.affinity_classification = best_affinity.get("classification")
+        
+        # Reactome pathways → merge with KEGG pathways
+        if reactome_result and reactome_result.get("found"):
+            for pw_data in reactome_result.get("pathways", []):
+                if PathwayInfo.is_valid_pathway(pw_data):
+                    try:
+                        pw = PathwayInfo(
+                            pathway_id=pw_data.get("pathway_id", "Unknown"),
+                            pathway_name=pw_data.get("pathway_name", "Unknown"),
+                            source="Reactome",
+                            pathway_source="Reactome",
+                            description=pw_data.get("description"),
+                            url=pw_data.get("url")
+                        )
+                        pathways.append(pw)
+                    except Exception as e:
+                        logger.warning(f"Failed to add Reactome pathway: {e}")
+        
+        # ---- Process Phase 2 results ----
+        clinical_trials_data = []
+        regulatory_info = None
+        
+        if ct_result and ct_result.get("found"):
+            clinical_trials_data = ct_result.get("trials", [])[:10]
+            # Merge clinical trial AEs with main adverse events
+            for ct_ae in ct_result.get("adverse_events", []):
+                if AdverseEventInfo.is_valid_event(ct_ae):
+                    try:
+                        ae = AdverseEventInfo(
+                            adverse_event=ct_ae.get("adverse_event", "Unknown"),
+                            frequency=ct_ae.get("frequency"),
+                            severity=ct_ae.get("severity"),
+                            data_source="clinical_trials"
+                        )
+                        adverse_events.append(ae)
+                    except Exception:
+                        pass
+        
+        if dailymed_result and dailymed_result.get("found"):
+            regulatory_info = {
+                "boxed_warning": dailymed_result.get("boxed_warning"),
+                "contraindications": dailymed_result.get("contraindications"),
+                "warnings": dailymed_result.get("warnings"),
+                "drug_interactions": dailymed_result.get("drug_interactions"),
+                "indications": dailymed_result.get("indications_usage")
+            }
+            # Add label-based AEs
+            label_aes = await self._safe_call(
+                self.dailymed.get_adverse_reactions_from_label, drug_name
+            )
+            if label_aes:
+                for lae in label_aes:
+                    if AdverseEventInfo.is_valid_event(lae):
+                        try:
+                            ae = AdverseEventInfo(
+                                adverse_event=lae.get("adverse_event", "Unknown"),
+                                frequency=lae.get("frequency"),
+                                severity=lae.get("severity"),
+                                data_source="fda_label"
+                            )
+                            adverse_events.append(ae)
+                        except Exception:
+                            pass
+        
+        # ---- Process Phase 3 results ----
+        protein_interactions = []
+        disease_associations = []
+        
+        if string_result and string_result.get("found"):
+            protein_interactions = string_result.get("interactions", [])[:20]
+        
+        if disgenet_result and disgenet_result.get("found"):
+            disease_associations = disgenet_result.get("diseases", [])[:20]
+        
+        # ---- Data Integration & Deduplication ----
+        merged = self.data_integrator.merge_evidence(
+            targets=[t.model_dump() for t in targets],
+            pathways=[p.model_dump() for p in pathways],
+            adverse_events=[e.model_dump() for e in adverse_events],
+            literature_count=len(scientific_literature)
+        )
+        
+        # Deduplicate adverse events based on name
+        seen_ae = set()
+        deduped_adverse_events = []
+        for ae in adverse_events:
+            ae_key = (ae.adverse_event or "").lower().strip()
+            if ae_key and ae_key not in seen_ae:
+                seen_ae.add(ae_key)
+                deduped_adverse_events.append(ae)
+        adverse_events = deduped_adverse_events
+        
+        # ---- Confidence Scoring ----
+        lit_count = len(scientific_literature)
+        for target in targets:
+            target.confidence_score = self.confidence_scorer.score_target(
+                target.model_dump(), literature_count=lit_count
+            )
+            target.data_sources = list(set(
+                target.data_sources or [target.source or "unknown"]
+            ))
+        
+        for pathway in pathways:
+            pathway.confidence_score = self.confidence_scorer.score_pathway(
+                pathway.model_dump(), literature_count=lit_count
+            )
+        
+        for ae in adverse_events:
+            ae.confidence_score = self.confidence_scorer.score_adverse_event(
+                ae.model_dump(), literature_count=lit_count
+            )
+        
+        # ---- Target Prioritization ----
+        # Rank targets by confidence score (known first, then by confidence)
+        known_targets_list = [t for t in targets if t.source == "known"]
+        predicted_targets_list = [t for t in targets if t.source == "predicted"]
+        known_targets_list.sort(key=lambda t: t.confidence_score or 0, reverse=True)
+        predicted_targets_list.sort(key=lambda t: t.confidence_score or 0, reverse=True)
+        targets = known_targets_list + predicted_targets_list
+        
+        # ---- Signal Detection Summary ----
+        signal_detection = {
+            "total_events": len(adverse_events),
+            "sources": list(set(
+                ae.data_source or "openfda" for ae in adverse_events if ae.data_source
+            )),
+            "strong_signals": 0,
+            "moderate_signals": 0
+        }
+        
+        # Build confidence summary
+        confidence_summary = {
+            "avg_target_confidence": round(
+                sum(t.confidence_score or 0 for t in targets) / max(len(targets), 1), 3
+            ),
+            "avg_pathway_confidence": round(
+                sum(p.confidence_score or 0 for p in pathways) / max(len(pathways), 1), 3
+            ),
+            "avg_ae_confidence": round(
+                sum(ae.confidence_score or 0 for ae in adverse_events) / max(len(adverse_events), 1), 3
+            ),
+            "total_sources": merged.get("total_sources", 1),
+            "literature_support": lit_count
+        }
+        
         # Determine analysis status
         if not targets and not adverse_events:
             analysis_status = "limited_data"
@@ -428,7 +683,16 @@ class DrugAnalyzer:
             scientific_literature=scientific_literature,
             mechanistic_summary=mechanistic_summary,
             analysis_status=analysis_status,
-            errors=errors
+            errors=errors,
+            # Phase 1-3 expansion data
+            drug_description=drug_description,
+            drug_classification=drug_classification,
+            clinical_trials=clinical_trials_data,
+            regulatory_info=regulatory_info,
+            protein_interactions=protein_interactions,
+            disease_associations=disease_associations,
+            signal_detection=signal_detection,
+            confidence_summary=confidence_summary
         )
     
     async def _safe_call(self, func, *args, **kwargs) -> Optional[Dict[str, Any]]:
@@ -448,3 +712,7 @@ class DrugAnalyzer:
         except Exception as e:
             logger.error(f"Error in {func.__name__}: {e}")
             return None
+    
+    async def _noop(self) -> None:
+        """No-op async placeholder for conditional tasks."""
+        return None

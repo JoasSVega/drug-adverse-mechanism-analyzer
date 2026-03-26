@@ -173,12 +173,21 @@ class TestDrugAnalyzer:
     @pytest.mark.asyncio
     async def test_analyze_returns_response(self, analyzer):
         """Test that analyze returns a DrugAnalysisResponse."""
-        # Mock all services
+        # Mock all services (original + Phase 1-3)
         with patch.object(analyzer.pubchem, 'get_drug_info', new_callable=AsyncMock) as mock_pubchem, \
              patch.object(analyzer.chembl, 'get_drug_targets', new_callable=AsyncMock) as mock_chembl, \
              patch.object(analyzer.sider, 'get_drug_adverse_events', new_callable=AsyncMock) as mock_sider, \
              patch.object(analyzer.uniprot, 'get_protein_info', new_callable=AsyncMock) as mock_uniprot, \
-             patch.object(analyzer.kegg, 'get_pathways_for_proteins', new_callable=AsyncMock) as mock_kegg:
+             patch.object(analyzer.kegg, 'get_pathways_for_proteins', new_callable=AsyncMock) as mock_kegg, \
+             patch.object(analyzer.target_predictor, 'predict_targets', new_callable=AsyncMock) as mock_tp, \
+             patch.object(analyzer.pubmed, 'get_drug_literature', new_callable=AsyncMock) as mock_pubmed, \
+             patch.object(analyzer.drugbank, 'get_drug_metadata', new_callable=AsyncMock) as mock_drugbank, \
+             patch.object(analyzer.bindingdb, 'get_binding_affinities', new_callable=AsyncMock) as mock_bindingdb, \
+             patch.object(analyzer.reactome, 'get_pathways_for_proteins', new_callable=AsyncMock) as mock_reactome, \
+             patch.object(analyzer.clinical_trials, 'get_trials_for_drug', new_callable=AsyncMock) as mock_ct, \
+             patch.object(analyzer.dailymed, 'get_drug_label', new_callable=AsyncMock) as mock_dailymed, \
+             patch.object(analyzer.string_db, 'get_interactions', new_callable=AsyncMock) as mock_string, \
+             patch.object(analyzer.disgenet, 'get_diseases_for_genes', new_callable=AsyncMock) as mock_disgenet:
             
             # Setup mock returns
             mock_pubchem.return_value = {
@@ -228,6 +237,17 @@ class TestDrugAnalyzer:
                 }]
             }
             
+            # Phase 1-3 mocks
+            mock_tp.return_value = {"found": False}
+            mock_pubmed.return_value = {"found": False}
+            mock_drugbank.return_value = {"found": False}
+            mock_bindingdb.return_value = {"found": False}
+            mock_reactome.return_value = {"found": False}
+            mock_ct.return_value = {"found": False}
+            mock_dailymed.return_value = {"found": False}
+            mock_string.return_value = {"found": False}
+            mock_disgenet.return_value = {"found": False}
+            
             result = await analyzer.analyze("ibuprofen")
             
             assert isinstance(result, DrugAnalysisResponse)
@@ -242,7 +262,16 @@ class TestDrugAnalyzer:
              patch.object(analyzer.chembl, 'get_drug_targets', new_callable=AsyncMock) as mock_chembl, \
              patch.object(analyzer.sider, 'get_drug_adverse_events', new_callable=AsyncMock) as mock_sider, \
              patch.object(analyzer.uniprot, 'get_protein_info', new_callable=AsyncMock) as mock_uniprot, \
-             patch.object(analyzer.kegg, 'get_pathways_for_proteins', new_callable=AsyncMock) as mock_kegg:
+             patch.object(analyzer.kegg, 'get_pathways_for_proteins', new_callable=AsyncMock) as mock_kegg, \
+             patch.object(analyzer.target_predictor, 'predict_targets', new_callable=AsyncMock) as mock_tp, \
+             patch.object(analyzer.pubmed, 'get_drug_literature', new_callable=AsyncMock) as mock_pubmed, \
+             patch.object(analyzer.drugbank, 'get_drug_metadata', new_callable=AsyncMock) as mock_drugbank, \
+             patch.object(analyzer.bindingdb, 'get_binding_affinities', new_callable=AsyncMock) as mock_bindingdb, \
+             patch.object(analyzer.reactome, 'get_pathways_for_proteins', new_callable=AsyncMock) as mock_reactome, \
+             patch.object(analyzer.clinical_trials, 'get_trials_for_drug', new_callable=AsyncMock) as mock_ct, \
+             patch.object(analyzer.dailymed, 'get_drug_label', new_callable=AsyncMock) as mock_dailymed, \
+             patch.object(analyzer.string_db, 'get_interactions', new_callable=AsyncMock) as mock_string, \
+             patch.object(analyzer.disgenet, 'get_diseases_for_genes', new_callable=AsyncMock) as mock_disgenet:
             
             # Setup mock returns with None values in targets
             mock_pubchem.return_value = {
@@ -286,6 +315,17 @@ class TestDrugAnalyzer:
             mock_sider.return_value = {"found": False, "all_events": []}
             mock_uniprot.return_value = {"proteins": []}
             mock_kegg.return_value = {"pathways": []}
+            
+            # Phase 1-3 mocks
+            mock_tp.return_value = {"found": False}
+            mock_pubmed.return_value = {"found": False}
+            mock_drugbank.return_value = {"found": False}
+            mock_bindingdb.return_value = {"found": False}
+            mock_reactome.return_value = {"found": False}
+            mock_ct.return_value = {"found": False}
+            mock_dailymed.return_value = {"found": False}
+            mock_string.return_value = {"found": False}
+            mock_disgenet.return_value = {"found": False}
             
             result = await analyzer.analyze("ibuprofen")
             

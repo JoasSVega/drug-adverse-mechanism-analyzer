@@ -32,7 +32,9 @@ class PharmacologicalNetworkBuilder:
         "target": "#4ECDC4",      # Teal
         "protein": "#45B7D1",     # Blue
         "pathway": "#96CEB4",     # Green
-        "adverse_event": "#FFEAA7" # Yellow
+        "adverse_event": "#FFEAA7", # Yellow
+        "ppi_protein": "#DDA0DD", # Plum (protein-protein interactions)
+        "disease": "#F0A8A0",     # Salmon (disease associations)
     }
     
     # Node sizes by type
@@ -41,7 +43,9 @@ class PharmacologicalNetworkBuilder:
         "target": 30,
         "protein": 25,
         "pathway": 28,
-        "adverse_event": 22
+        "adverse_event": 22,
+        "ppi_protein": 18,
+        "disease": 20,
     }
     
     # Node shapes for PyVis
@@ -50,7 +54,9 @@ class PharmacologicalNetworkBuilder:
         "target": "dot",
         "protein": "dot",
         "pathway": "square",
-        "adverse_event": "triangle"
+        "adverse_event": "triangle",
+        "ppi_protein": "dot",
+        "disease": "star",
     }
     
     def __init__(self):
@@ -71,7 +77,9 @@ class PharmacologicalNetworkBuilder:
         targets: List[Dict[str, Any]],
         proteins: List[Dict[str, Any]],
         pathways: List[Dict[str, Any]],
-        adverse_events: List[Dict[str, Any]]
+        adverse_events: List[Dict[str, Any]],
+        protein_interactions: Optional[List[Dict[str, Any]]] = None,
+        disease_associations: Optional[List[Dict[str, Any]]] = None
     ) -> nx.DiGraph:
         """
         Build a pharmacological network from drug analysis data.
@@ -284,7 +292,138 @@ class PharmacologicalNetworkBuilder:
             f"{self.graph.number_of_edges()} edges"
         )
         
+        # Add protein-protein interaction nodes (Phase 3)
+        if protein_interactions:
+            existing_proteins = {
+                self.graph.nodes[n].get("label", "").lower()
+                for n in self.graph.nodes()
+                if self.graph.nodes[n].get("node_type") in ("protein", "target")
+            }
+            
+            for ppi in protein_interactions[:10]:
+                prot_a = ppi.get("protein_a", "")
+                prot_b = ppi.get("protein_b", "")
+                score = ppi.get("combined_score", 0)
+                
+                if not prot_a or not prot_b:
+                    continue
+                
+                # Add new PPI protein nodes
+                for prot_name in [prot_a, prot_b]:
+                    if prot_name.lower() not in existing_proteins:
+                        ppi_node_id = self._generate_node_id("ppi_protein", prot_name)
+                        if ppi_node_id not in self.graph.nodes():
+                            self.graph.add_node(
+                                ppi_node_id,
+                                label=prot_name,
+                                node_type="ppi_protein",
+                                title=f"Interacting Protein: {prot_name}\nScore: {score}",
+                                color=self.NODE_COLORS["ppi_protein"],
+                                size=self.NODE_SIZES["ppi_protein"],
+                                shape=self.NODE_SHAPES["ppi_protein"]
+                            )
+                            existing_proteins.add(prot_name.lower())
+                
+                # Add PPI edge
+                node_a = self._generate_node_id("ppi_protein", prot_a)
+                node_b = self._generate_node_id("ppi_protein", prot_b)
+                # Try to find protein in existing nodes
+                for n in self.graph.nodes():
+                    label = self.graph.nodes[n].get("label", "").lower()
+                    if label == prot_a.lower():
+                        node_a = n
+                    elif label == prot_b.lower():
+                        node_b = n
+                
+                if node_a in self.graph.nodes() and node_b in self.graph.nodes():
+                    edge_width = max(1, score / 300) if score else 1
+                    self.graph.add_edge(
+                        node_a, node_b,
+                        label="interacts_with",
+                        title=f"PPI score: {score}",
+                        color="#CCA0DD",
+                        width=edge_width,
+                        dashes=False
+                    )
+        
+        # Add disease association nodes (Phase 3)
+        if disease_associations:
+            for disease in disease_associations[:8]:
+                disease_name = disease.get("disease_name", "Unknown Disease")
+                disease_node_id = self._generate_node_id("disease", disease_name)
+                
+                self.graph.add_node(
+                    disease_node_id,
+                    label=disease_name[:22] + "..." if len(disease_name) > 22 else disease_name,
+                    node_type="disease",
+                    title=f"Disease: {disease_name}\nScore: {disease.get('score', 'N/A')}",
+                    color=self.NODE_COLORS["disease"],
+                    size=self.NODE_SIZES["disease"],
+                    shape=self.NODE_SHAPES["disease"]
+                )
+                
+                # Connect disease to associated gene's protein node
+                assoc_genes = disease.get("associated_genes", [])
+                for gene in assoc_genes:
+                    for n in self.graph.nodes():
+                        node_data = self.graph.nodes[n]
+                        if node_data.get("node_type") in ("protein", "target") and \
+                           gene.upper() in (node_data.get("label", "").upper()):
+                            self.graph.add_edge(
+                                n, disease_node_id,
+                                label="associated_with",
+                                title=f"{gene} associated with {disease_name}",
+                                color="#E0A0A0",
+                                width=1
+                            )
+                            break
+        
         return self.graph
+    
+    def get_network_analytics(self) -> Dict[str, Any]:
+        """
+        Compute network centrality and analytics.
+        
+        Returns:
+            Dictionary with centrality measures and key nodes
+        """
+        if not self.graph or self.graph.number_of_nodes() == 0:
+            return {"centrality": {}, "key_nodes": []}
+        
+        analytics = {}
+        
+        # Degree centrality
+        degree = nx.degree_centrality(self.graph)
+        analytics["degree_centrality"] = {
+            node: round(score, 4) for node, score in 
+            sorted(degree.items(), key=lambda x: x[1], reverse=True)[:10]
+        }
+        
+        # Betweenness centrality
+        try:
+            betweenness = nx.betweenness_centrality(self.graph)
+            analytics["betweenness_centrality"] = {
+                node: round(score, 4) for node, score in 
+                sorted(betweenness.items(), key=lambda x: x[1], reverse=True)[:10]
+            }
+        except Exception:
+            analytics["betweenness_centrality"] = {}
+        
+        # Key nodes (highest degree)
+        key_nodes = []
+        for node, deg in sorted(degree.items(), key=lambda x: x[1], reverse=True)[:5]:
+            node_data = self.graph.nodes[node]
+            key_nodes.append({
+                "id": node,
+                "label": node_data.get("label", node),
+                "type": node_data.get("node_type", "unknown"),
+                "degree_centrality": round(deg, 4),
+                "betweenness": round(analytics.get("betweenness_centrality", {}).get(node, 0), 4)
+            })
+        
+        analytics["key_nodes"] = key_nodes
+        
+        return analytics
     
     def _pathways_event_related(self, pathway_name: str, event_name: str) -> bool:
         """Check if a pathway and adverse event are semantically related."""

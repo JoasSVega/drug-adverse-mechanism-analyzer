@@ -215,6 +215,51 @@ class SafetyReportGenerator:
             md.append("*No mechanistic explanation available.*\n")
         md.append("\n")
         
+        # Section 7a: Regulatory Safety Information (Phase 2)
+        regulatory = data.get("regulatory_info")
+        if regulatory:
+            md.append("## 7a. Regulatory Safety Information\n")
+            if regulatory.get("boxed_warning"):
+                md.append("### ⚠️ Boxed Warning\n")
+                md.append(f"> {regulatory['boxed_warning'][:500]}\n\n")
+            if regulatory.get("contraindications"):
+                md.append("### Contraindications\n")
+                md.append(f"{regulatory['contraindications'][:500]}\n\n")
+            if regulatory.get("warnings"):
+                md.append("### Warnings & Precautions\n")
+                md.append(f"{regulatory['warnings'][:500]}\n\n")
+            if regulatory.get("drug_interactions"):
+                md.append("### Drug Interactions\n")
+                md.append(f"{regulatory['drug_interactions'][:500]}\n\n")
+        
+        # Section 7b: Clinical Trial Adverse Events (Phase 2)
+        clinical_trials = data.get("clinical_trials", [])
+        if clinical_trials:
+            md.append("## 7b. Clinical Trial Data\n")
+            md.append(f"*{len(clinical_trials)} clinical trial(s) found.*\n\n")
+            md.append("| Trial | Phase | Status | Conditions |\n")
+            md.append("|-------|-------|--------|------------|\n")
+            for trial in clinical_trials[:10]:
+                conditions = ", ".join(trial.get("conditions", [])[:2])
+                md.append(
+                    f"| [{trial.get('nct_id', 'N/A')}]({trial.get('url', '')}) | "
+                    f"{trial.get('phase', 'N/A')} | "
+                    f"{trial.get('status', 'N/A')} | "
+                    f"{conditions} |\n"
+                )
+            md.append("\n")
+        
+        # Section 7c: Signal Strength Analysis (Phase 2)
+        confidence = data.get("confidence_summary")
+        if confidence:
+            md.append("## 7c. Signal Strength Analysis\n")
+            md.append(f"- **Average Target Confidence:** {confidence.get('avg_target_confidence', 'N/A')}\n")
+            md.append(f"- **Average Pathway Confidence:** {confidence.get('avg_pathway_confidence', 'N/A')}\n")
+            md.append(f"- **Average AE Confidence:** {confidence.get('avg_ae_confidence', 'N/A')}\n")
+            md.append(f"- **Total Data Sources:** {confidence.get('total_sources', 'N/A')}\n")
+            md.append(f"- **Literature Support:** {confidence.get('literature_support', 0)} articles\n")
+            md.append("\n")
+        
         # Section 8: Scientific Evidence from Literature
         md.append("## 8. Scientific Evidence from Literature\n")
         articles = data.get("scientific_literature", [])
@@ -260,16 +305,30 @@ class SafetyReportGenerator:
         md.append("This report integrates data from the following sources:\n\n")
         md.append("- **PubChem** - Chemical structure and properties\n")
         md.append("  - https://pubchem.ncbi.nlm.nih.gov/\n")
-        md.append("- **ChEMBL** - Drug-target relationships\n")
+        md.append("- **ChEMBL** - Drug-target relationships and bioactivity\n")
         md.append("  - https://www.ebi.ac.uk/chembl/\n")
         md.append("- **UniProt** - Protein functional information\n")
         md.append("  - https://www.uniprot.org/\n")
         md.append("- **KEGG** - Biological pathways\n")
         md.append("  - https://www.kegg.jp/\n")
+        md.append("- **Reactome** - Pathway enrichment\n")
+        md.append("  - https://reactome.org/\n")
+        md.append("- **BindingDB** - Binding affinity data\n")
+        md.append("  - https://www.bindingdb.org/\n")
         md.append("- **OpenFDA/FAERS** - Adverse event reports\n")
         md.append("  - https://open.fda.gov/\n")
+        md.append("- **ClinicalTrials.gov** - Clinical trial data\n")
+        md.append("  - https://clinicaltrials.gov/\n")
+        md.append("- **DailyMed/FDA** - Drug labeling information\n")
+        md.append("  - https://dailymed.nlm.nih.gov/\n")
+        md.append("- **STRING** - Protein-protein interactions\n")
+        md.append("  - https://string-db.org/\n")
+        md.append("- **DisGeNET** - Gene-disease associations\n")
+        md.append("  - https://www.disgenet.org/\n")
         md.append("- **SwissTargetPrediction** - Target prediction (if used)\n")
         md.append("  - http://www.swisstargetprediction.ch/\n")
+        md.append("- **PubMed** - Scientific literature\n")
+        md.append("  - https://pubmed.ncbi.nlm.nih.gov/\n")
         md.append("\n")
         
         # Disclaimer
@@ -550,10 +609,16 @@ class SafetyReportGenerator:
         story.append(Paragraph("9. Data Sources", styles['SectionHeader']))
         sources = [
             "PubChem - Chemical structure and properties (pubchem.ncbi.nlm.nih.gov)",
-            "ChEMBL - Drug-target relationships (www.ebi.ac.uk/chembl)",
+            "ChEMBL - Drug-target relationships and bioactivity (www.ebi.ac.uk/chembl)",
             "UniProt - Protein functional information (www.uniprot.org)",
             "KEGG - Biological pathways (www.kegg.jp)",
+            "Reactome - Pathway enrichment (reactome.org)",
+            "BindingDB - Binding affinity data (bindingdb.org)",
             "OpenFDA/FAERS - Adverse event reports (open.fda.gov)",
+            "ClinicalTrials.gov - Clinical trial data (clinicaltrials.gov)",
+            "DailyMed/FDA - Drug labeling (dailymed.nlm.nih.gov)",
+            "STRING - Protein-protein interactions (string-db.org)",
+            "DisGeNET - Gene-disease associations (disgenet.org)",
             "PubMed - Scientific literature (pubmed.ncbi.nlm.nih.gov)",
         ]
         for source in sources:

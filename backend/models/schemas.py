@@ -34,6 +34,12 @@ class TargetInfo(BaseModel):
     common_name: Optional[str] = Field(default=None, description="Gene symbol / Common name (e.g., PTGS1, PTGS2)")
     chembl_id: Optional[str] = Field(default=None, description="ChEMBL ID for the target")
     target_class: Optional[str] = Field(default=None, description="Target class (e.g., Oxidoreductase, Enzyme)")
+    # Phase 1 expansion fields
+    binding_affinity: Optional[float] = Field(default=None, description="Binding affinity in nM")
+    affinity_type: Optional[str] = Field(default=None, description="Type of affinity measurement (Ki, Kd, IC50, EC50)")
+    affinity_classification: Optional[str] = Field(default=None, description="Affinity classification (very_high, high, moderate, low)")
+    confidence_score: Optional[float] = Field(default=None, description="Unified confidence score (0-1)")
+    data_sources: List[str] = Field(default_factory=list, description="List of supporting databases")
     
     @classmethod
     def is_valid_target(cls, target_data: dict) -> bool:
@@ -69,6 +75,8 @@ class PathwayInfo(BaseModel):
     source: Optional[str] = Field(default="Unknown", description="Data source (KEGG or Reactome)")
     description: Optional[str] = Field(default=None, description="Pathway description")
     url: Optional[str] = Field(default=None, description="Link to pathway details")
+    pathway_source: Optional[str] = Field(default=None, description="Enriched pathway source info")
+    confidence_score: Optional[float] = Field(default=None, description="Pathway confidence score (0-1)")
     
     @classmethod
     def is_valid_pathway(cls, pathway_data: dict) -> bool:
@@ -84,6 +92,13 @@ class AdverseEventInfo(BaseModel):
     frequency: Optional[str] = Field(default=None, description="Frequency of occurrence")
     severity: Optional[str] = Field(default=None, description="Severity level")
     meddra_concept_type: Optional[str] = Field(default=None, description="MedDRA concept type")
+    # Phase 2 expansion fields
+    data_source: Optional[str] = Field(default=None, description="Source database (openfda, clinical_trials, fda_label, sider)")
+    report_count: Optional[int] = Field(default=None, description="Number of reports")
+    prr: Optional[float] = Field(default=None, description="Proportional Reporting Ratio")
+    ror: Optional[float] = Field(default=None, description="Reporting Odds Ratio")
+    signal_strength: Optional[str] = Field(default=None, description="Signal classification")
+    confidence_score: Optional[float] = Field(default=None, description="Confidence score (0-1)")
     
     @classmethod
     def is_valid_event(cls, event_data: dict) -> bool:
@@ -108,6 +123,16 @@ class DrugAnalysisResponse(BaseModel):
     mechanistic_summary: str = Field(default="", description="AI-generated mechanistic explanation")
     analysis_status: str = Field(default="complete", description="Status of the analysis")
     errors: List[str] = Field(default_factory=list, description="Any errors encountered during analysis")
+    # Phase 1-3 expansion fields
+    drug_description: Optional[str] = Field(default=None, description="Drug description from DrugBank/PubChem")
+    drug_classification: Optional[str] = Field(default=None, description="Drug classification")
+    clinical_trials: List[dict] = Field(default_factory=list, description="Clinical trial data")
+    regulatory_info: Optional[dict] = Field(default=None, description="Regulatory safety information")
+    protein_interactions: List[dict] = Field(default_factory=list, description="Protein-protein interactions")
+    disease_associations: List[dict] = Field(default_factory=list, description="Disease associations from DisGeNET")
+    signal_detection: Optional[dict] = Field(default=None, description="Signal detection metrics")
+    network_analytics: Optional[dict] = Field(default=None, description="Network centrality and analytics")
+    confidence_summary: Optional[dict] = Field(default=None, description="Overall confidence scoring summary")
 
     class Config:
         json_schema_extra = {
@@ -252,3 +277,41 @@ class LiteratureResponse(BaseModel):
     total_articles: int = Field(default=0, description="Total number of articles found")
     articles: List[ScientificArticle] = Field(default_factory=list, description="List of scientific articles")
     search_timestamp: str = Field(..., description="Timestamp of the search")
+
+
+# ============================================================================
+# Phase 2-3 Expansion Models
+# ============================================================================
+
+class EvidenceSummaryResponse(BaseModel):
+    """Response model for multi-source evidence summary."""
+    drug_name: str = Field(..., description="Drug name")
+    total_sources: int = Field(default=0, description="Number of contributing databases")
+    sources: List[str] = Field(default_factory=list, description="List of data sources")
+    targets_with_scores: List[dict] = Field(default_factory=list, description="Targets with confidence scores")
+    pathways_with_scores: List[dict] = Field(default_factory=list, description="Pathways with confidence scores")
+    adverse_events_with_scores: List[dict] = Field(default_factory=list, description="AEs with confidence and signal scores")
+    overall_confidence: float = Field(default=0.0, description="Overall analysis confidence")
+    timestamp: str = Field(..., description="Analysis timestamp")
+
+
+class SignalDetectionResponse(BaseModel):
+    """Response model for pharmacovigilance signal detection."""
+    drug_name: str = Field(..., description="Drug name")
+    signals: List[dict] = Field(default_factory=list, description="Detected signals with PRR/ROR")
+    strong_signals: int = Field(default=0, description="Number of strong signals")
+    moderate_signals: int = Field(default=0, description="Number of moderate signals")
+    total_events_analyzed: int = Field(default=0, description="Total adverse events analyzed")
+    timestamp: str = Field(..., description="Analysis timestamp")
+
+
+class NetworkAnalysisResponse(BaseModel):
+    """Response model for expanded network analysis."""
+    drug_name: str = Field(..., description="Drug name")
+    nodes: List[NetworkNode] = Field(default_factory=list, description="Network nodes")
+    edges: List[NetworkEdge] = Field(default_factory=list, description="Network edges")
+    centrality_analysis: dict = Field(default_factory=dict, description="Node centrality metrics")
+    key_nodes: List[dict] = Field(default_factory=list, description="Most important nodes")
+    community_structure: dict = Field(default_factory=dict, description="Community detection results")
+    stats: dict = Field(default_factory=dict, description="Network statistics")
+    html_visualization: Optional[str] = Field(default=None, description="HTML visualization")
